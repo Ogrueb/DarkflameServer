@@ -1,6 +1,7 @@
 #include "NiPoint3.h"
 
 // C++
+#include <algorithm>
 #include <cmath>
 
 // MARK: Member Functions
@@ -22,8 +23,9 @@ NiPoint3 NiPoint3::Unitize() const {
 float NiPoint3::Angle(const NiPoint3& a, const NiPoint3& b) {
 	const auto dot = a.DotProduct(b);
 	const auto lenA = a.SquaredLength();
-	const auto lenB = a.SquaredLength();
-	return acos(dot / sqrt(lenA * lenB));
+	const auto lenB = b.SquaredLength();
+	// Rounding can push this slightly out of range for parallel vectors, for which acos returns NaN
+	return std::acos(std::clamp(dot / std::sqrt(lenA * lenB), -1.0f, 1.0f));
 }
 
 float NiPoint3::Distance(const NiPoint3& a, const NiPoint3& b) {
