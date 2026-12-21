@@ -1,6 +1,5 @@
 #include "DEVGMCommands.h"
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -20,6 +19,7 @@
 #include "EntityInfo.h"
 #include "Metrics.h"
 #include "PlayerManager.h"
+#include "RaceCarDriver.h"
 #include "SlashCommandHandler.h"
 #include "UserManager.h"
 #include "User.h"
@@ -69,94 +69,17 @@ namespace {
 	constexpr float g_raceCarUpdateInterval = 1.0f / 30.0f;
 	constexpr float g_raceCarMaxSpeed = 200.0f;
 
-	struct RaceCarDriver {
-		std::vector<NiPoint3> waypoints;
-		size_t segment{};
-		float progress{}; // How far along the current segment the car is, in [0, 1)
-		float speed{};
-		float heightOffset{};
-		float yaw{};
-		std::chrono::steady_clock::time_point lastUpdate{};
-	};
-
-	struct RaceCarPose {
-		NiPoint3 position{};
-		NiPoint3 tangent{};
-	};
-
-	// Samples a looping Catmull-Rom spline through the waypoints, so the car doesn't snap to a new heading at each one.
-	RaceCarPose SampleRaceCarPath(const RaceCarDriver& driver) {
-		const auto& points = driver.waypoints;
-		const auto count = points.size();
-		const auto& p0 = points[(driver.segment + count - 1) % count];
-		const auto& p1 = points[driver.segment];
-		const auto& p2 = points[(driver.segment + 1) % count];
-		const auto& p3 = points[(driver.segment + 2) % count];
-		const float t = driver.progress;
-
-		const NiPoint3 a = (p2 - p0) * 0.5f;
-		const NiPoint3 b = p0 - p1 * 2.5f + p2 * 2.0f - p3 * 0.5f;
-		const NiPoint3 c = (p1 - p2) * 1.5f + (p3 - p0) * 0.5f;
-
-		RaceCarPose pose{};
-		pose.position = p1 + a * t + b * (t * t) + c * (t * t * t);
-		pose.position.y += driver.heightOffset;
-		pose.tangent = a + b * (2.0f * t) + c * (3.0f * t * t);
-		return pose;
-	}
-
-	void AdvanceRaceCar(RaceCarDriver& driver, const float deltaTime) {
-		// Progress is not linear in distance, so take small steps to hold a steady speed. Never skip more than a segment per step.
-		constexpr int32_t steps = 4;
-		const float stepDistance = driver.speed * deltaTime / steps;
-		for (int32_t i = 0; i < steps; i++) {
-			const float tangentLength = std::max(SampleRaceCarPath(driver).tangent.Length(), 0.01f);
-			driver.progress += std::min(stepDistance / tangentLength, 1.0f);
-			if (driver.progress >= 1.0f) {
-				driver.progress -= 1.0f;
-				driver.segment = (driver.segment + 1) % driver.waypoints.size();
-			}
-		}
-	}
-
-	void ApplyRaceCarPose(Entity& car, HavokVehiclePhysicsComponent& physics, RaceCarDriver& driver, const float deltaTime) {
-		const auto pose = SampleRaceCarPath(driver);
-		const float tangentLength = pose.tangent.Length();
-		if (tangentLength > 0.01f) {
-			const NiPoint3 direction = pose.tangent / tangentLength;
-			const float yaw = std::atan2(direction.x, direction.z);
-			const float pitch = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
-
-			float yawRate = 0.0f;
-			// remainder keeps the turn on the short side when the heading wraps around
-			if (deltaTime > 0.0f) yawRate = std::remainder(yaw - driver.yaw, 2.0f * PI) / deltaTime;
-			driver.yaw = yaw;
-
-			physics.SetRotation(QuatUtils::AxisAngle(NiPoint3Constant::UNIT_Y, yaw) * QuatUtils::AxisAngle(NiPoint3Constant::UNIT_X, -pitch));
-			physics.SetVelocity(direction * driver.speed);
-			physics.SetAngularVelocity(NiPoint3(0.0f, yawRate, 0.0f));
-		}
-
-		physics.SetPosition(pose.position);
-		physics.SetIsOnGround(true);
-		Game::entityManager->SerializeEntity(car);
-	}
-
-	void ScheduleRaceCarUpdate(Entity& car, const std::shared_ptr<RaceCarDriver>& driver) {
-		car.AddCallbackTimer(g_raceCarUpdateInterval, [carID = car.GetObjectID(), driver]() {
+	void ScheduleRaceCarUpdate(Entity& car, const std::shared_ptr<RaceCarDriver>& driver, const std::chrono::steady_clock::time_point lastUpdate) {
+		car.AddCallbackTimer(g_raceCarUpdateInterval, [carID = car.GetObjectID(), driver, lastUpdate]() {
 			auto* const car = Game::entityManager->GetEntity(carID);
 			if (!car || car->GetIsDead()) return;
-			auto* const physics = car->GetComponent<HavokVehiclePhysicsComponent>();
-			if (!physics) return;
 
-			// Use the real elapsed time since timers can fire late. Cap it so a server hitch doesn't launch the car.
+			// Use the real elapsed time since timers can fire late
 			const auto now = std::chrono::steady_clock::now();
-			const float deltaTime = std::min(std::chrono::duration<float>(now - driver->lastUpdate).count(), 0.25f);
-			driver->lastUpdate = now;
-
-			AdvanceRaceCar(*driver, deltaTime);
-			ApplyRaceCarPose(*car, *physics, *driver, deltaTime);
-			ScheduleRaceCarUpdate(*car, driver);
+			const float deltaTime = std::chrono::duration<float>(now - lastUpdate).count();
+			driver->Advance(deltaTime);
+			driver->Apply(*car, deltaTime);
+			ScheduleRaceCarUpdate(*car, driver, now);
 		});
 	}
 }
@@ -957,24 +880,17 @@ namespace DEVGMCommands {
 		const std::string pathName = splitArgs.size() > 2 ? splitArgs[2] : "MainPath";
 		const auto* const path = Game::zoneManager->GetZone()->GetPath(pathName);
 
-		auto driver = std::make_shared<RaceCarDriver>();
-		driver->speed = speed;
-		driver->heightOffset = heightOffset;
+		std::vector<NiPoint3> waypoints;
 		if (path) {
-			auto& waypoints = driver->waypoints;
-			waypoints.reserve(path->pathWaypoints.size());
-			for (const auto& waypoint : path->pathWaypoints) {
-				// Waypoints on top of each other would make the car jerk
-				if (waypoints.empty() || NiPoint3::DistanceSquared(waypoints.back(), waypoint.position) > 1.0f) waypoints.push_back(waypoint.position);
-			}
-			// The path loops, so the last waypoint is also next to the first
-			if (waypoints.size() > 1 && NiPoint3::DistanceSquared(waypoints.back(), waypoints.front()) <= 1.0f) waypoints.pop_back();
+			for (const auto& waypoint : path->pathWaypoints) waypoints.push_back(waypoint.position);
 		}
-
-		if (driver->waypoints.size() < 3) {
+		const auto driver = std::make_shared<RaceCarDriver>(waypoints, speed, heightOffset);
+		if (!driver->IsValid()) {
 			ChatPackets::SendSystemMessage(sysAddr, u"No path with at least 3 waypoints in this zone named: " + GeneralUtils::UTF8ToUTF16(pathName));
 			return;
 		}
+		// Start close to the user so that the car is in view
+		driver->StartAtClosestWaypoint(entity->GetPosition());
 
 		// Borrow the parts of the user's own car, so that the car is known to be made of parts the client can draw.
 		auto* const inventoryComponent = entity->GetComponent<InventoryComponent>();
@@ -990,15 +906,9 @@ namespace DEVGMCommands {
 			return;
 		}
 
-		// Start at the waypoint closest to the user so that the car is in view.
-		const auto closest = std::ranges::min_element(driver->waypoints, {}, [position = entity->GetPosition()](const NiPoint3& waypoint) {
-			return NiPoint3::DistanceSquared(position, waypoint);
-		});
-		driver->segment = std::distance(driver->waypoints.begin(), closest);
-
 		EntityInfo info{};
 		info.lot = g_raceCarLot;
-		info.pos = SampleRaceCarPath(*driver).position;
+		info.pos = driver->GetPosition();
 		info.spawnerID = entity->GetObjectID();
 		info.settings.Insert<bool>(u"SpawnedFromSlashCommand", true);
 
@@ -1008,9 +918,8 @@ namespace DEVGMCommands {
 			return;
 		}
 
-		auto* const physics = car->GetComponent<HavokVehiclePhysicsComponent>();
 		auto* const moduleAssemblyComponent = car->GetComponent<ModuleAssemblyComponent>();
-		if (!physics || !moduleAssemblyComponent) {
+		if (!car->HasComponent(eReplicaComponentType::HAVOK_VEHICLE_PHYSICS) || !moduleAssemblyComponent) {
 			ChatPackets::SendSystemMessage(sysAddr, u"The race car is missing a component it needs to drive.");
 			Game::entityManager->DestroyEntity(car);
 			return;
@@ -1019,15 +928,14 @@ namespace DEVGMCommands {
 		moduleAssemblyComponent->SetUseOptionalParts(false);
 		moduleAssemblyComponent->SetAssemblyPartsLOTs(GeneralUtils::ASCIIToUTF16(partsItr->second->GetValueAsString()));
 
-		ApplyRaceCarPose(*car, *physics, *driver, 0.0f);
+		driver->Apply(*car, 0.0f);
 		Game::entityManager->ConstructEntity(car);
 
 		// Cars are constructed with their input locked, release it like the start of a race does.
 		GameMessages::SendVehicleSetWheelLockState(car->GetObjectID(), false, false, UNASSIGNED_SYSTEM_ADDRESS);
 		GameMessages::SendVehicleUnlockInput(car->GetObjectID(), false, UNASSIGNED_SYSTEM_ADDRESS);
 
-		driver->lastUpdate = std::chrono::steady_clock::now();
-		ScheduleRaceCarUpdate(*car, driver);
+		ScheduleRaceCarUpdate(*car, driver, std::chrono::steady_clock::now());
 
 		LOG("Player %llu spawned race car %llu on path %s at speed %f", entity->GetObjectID(), car->GetObjectID(), pathName.c_str(), speed);
 		ChatPackets::SendSystemMessage(sysAddr, u"Spawned race car: " + GeneralUtils::to_u16string(car->GetObjectID()));
