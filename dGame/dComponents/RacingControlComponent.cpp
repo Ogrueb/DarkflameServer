@@ -26,12 +26,40 @@
 #include "dZoneManager.h"
 #include "CDActivitiesTable.h"
 #include "eStateChangeType.h"
+#include <algorithm>
 #include <ranges>
 #include <ctime>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846264338327950288
 #endif
+
+namespace {
+	constexpr LOT g_carLot = 8092;
+	constexpr uint32_t g_maxRacers = 6;
+
+	// Laps faster than this are taken for cheating and don't count
+	constexpr std::chrono::milliseconds g_minLapTime{ 40000 };
+
+	// How close a car has to be to a waypoint to reach it
+	constexpr float g_waypointRadius = 50.0f;
+
+	constexpr float g_defaultBotSpeed = 50.0f;
+	constexpr float g_maxBotSpeed = 200.0f;
+
+	// Every next bot is this much slower than the one before it, so that they don't drive inside each other
+	constexpr float g_botSpeedStep = 0.04f;
+
+	// The fastest a bot can go while every lap it drives still counts, with 10% to spare
+	float GetMaxBotSpeed(const RaceCarDriver& driver) {
+		const float lapLength = driver.GetLapLength();
+		// A bot on the grid ahead of the line has less than a lap to go. One behind the line crosses it first.
+		const float toLine = driver.GetDistanceToFirstWaypoint();
+		const float shortestLap = toLine > lapLength * 0.5f ? toLine : lapLength;
+		const float minLapSeconds = std::chrono::duration<float>(g_minLapTime).count() * 1.1f;
+		return std::max(shortestLap - g_waypointRadius, 0.0f) / minLapSeconds;
+	}
+}
 
 RacingControlComponent::RacingControlComponent(Entity* parent, const int32_t componentID)
 	: ActivityComponent(parent, componentID) {
@@ -49,6 +77,7 @@ RacingControlComponent::RacingControlComponent(Entity* parent, const int32_t com
 	m_Finished = 0;
 	m_EmptyTimer = 0;
 	m_SoloRacing = Game::config->GetValue("solo_racing") == "1";
+	m_BotCount = std::min(Game::config->GetValue<uint32_t>("race_bots"), g_maxRacers - 1);
 
 	m_MainWorld = 1200;
 	const auto worldID = Game::server->GetZoneID();
@@ -120,21 +149,9 @@ void RacingControlComponent::LoadPlayerVehicle(Entity* player,
 
 	// Calculate the vehicle's starting position.
 
-	auto* path = Game::zoneManager->GetZone()->GetPath(
-		GeneralUtils::UTF16ToWTF8(m_PathName));
-
-	auto spawnPointEntities = Game::entityManager->GetEntitiesByLOT(4843);
-	auto startPosition = NiPoint3Constant::ZERO;
-	auto startRotation = QuatUtils::IDENTITY;
-	const std::string placementAsString = std::to_string(positionNumber);
-	for (auto entity : spawnPointEntities) {
-		if (!entity) continue;
-		if (entity->GetVarAsString(u"placement") == placementAsString) {
-			startPosition = entity->GetPosition();
-			startRotation = entity->GetRotation();
-			break;
-		}
-	}
+	const auto* const startPoint = FindStartPoint(positionNumber);
+	const auto startPosition = startPoint ? startPoint->GetPosition() : NiPoint3Constant::ZERO;
+	const auto startRotation = startPoint ? startPoint->GetRotation() : QuatUtils::IDENTITY;
 
 	// Make sure the player is at the correct position.
 
@@ -262,6 +279,127 @@ void RacingControlComponent::LoadPlayerVehicle(Entity* player,
 		startRotation, player->GetSystemAddress(), true);
 }
 
+const Entity* RacingControlComponent::FindStartPoint(const uint32_t positionNumber) const {
+	const auto placement = std::to_string(positionNumber);
+	for (const auto* const entity : Game::entityManager->GetEntitiesByLOT(4843)) {
+		if (entity && entity->GetVarAsString(u"placement") == placement) return entity;
+	}
+	return nullptr;
+}
+
+uint32_t RacingControlComponent::CountPlayers() const {
+	return std::ranges::count(m_RacingPlayers, false, &RacingPlayerInfo::isBot);
+}
+
+void RacingControlComponent::AddBots() {
+	// Bots only fill up a race that has players in it
+	if (m_BotCount == 0 || m_RacingPlayers.empty()) return;
+
+	const auto* const path = Game::zoneManager->GetZone()->GetPath(GeneralUtils::UTF16ToWTF8(m_PathName));
+	if (!path) return;
+	std::vector<NiPoint3> waypoints;
+	for (const auto& waypoint : path->pathWaypoints) waypoints.push_back(waypoint.position);
+
+	// There is no known list of parts that make a good car, so bots drive a copy of a player's car
+	std::u16string parts;
+	const auto* const playerCar = Game::entityManager->GetEntity(m_RacingPlayers.front().vehicleID);
+	const auto* const playerParts = playerCar ? playerCar->GetComponent<ModuleAssemblyComponent>() : nullptr;
+	if (playerParts) parts = playerParts->GetAssemblyPartsLOTs();
+	// Setting the parts adds the last separator again
+	if (!parts.empty() && parts.back() == u';') parts.pop_back();
+
+	float speed = Game::config->GetValue<float>("race_bot_speed", g_defaultBotSpeed);
+	// Written so that NaN is rejected too
+	if (!(speed > 0.0f && speed <= g_maxBotSpeed)) speed = g_defaultBotSpeed;
+
+	for (uint32_t i = 0; i < m_BotCount && m_RacingPlayers.size() < g_maxRacers; i++) {
+		// Player positions follow the lobby, even if one of those players failed to load their car
+		const auto* const startPoint = FindStartPoint(m_LobbyPlayers.size() + 1 + i);
+		if (!startPoint) break;
+
+		RaceCarDriver driver{ waypoints, speed * (1.0f - g_botSpeedStep * i) };
+		driver.StartFrom(startPoint->GetPosition());
+		driver.SetSpeed(std::min(driver.GetSpeed(), GetMaxBotSpeed(driver) * (1.0f - g_botSpeedStep * i)));
+		if (!driver.IsValid() || driver.GetSpeed() <= 0.0f) {
+			LOG("Path %s is too short for bots to race on", path->pathName.c_str());
+			break;
+		}
+
+		EntityInfo info{};
+		info.lot = g_carLot;
+		info.pos = startPoint->GetPosition();
+		info.rot = startPoint->GetRotation();
+		info.spawnerID = m_Parent->GetObjectID();
+
+		auto* const car = Game::entityManager->CreateEntity(info, nullptr, m_Parent);
+		if (!car) break;
+
+		auto* const destroyableComponent = car->GetComponent<DestroyableComponent>();
+		if (destroyableComponent) {
+			destroyableComponent->SetMaxImagination(60);
+			destroyableComponent->SetImagination(0);
+		}
+
+		auto* const moduleAssemblyComponent = car->GetComponent<ModuleAssemblyComponent>();
+		if (moduleAssemblyComponent) {
+			moduleAssemblyComponent->SetUseOptionalParts(false);
+			moduleAssemblyComponent->SetAssemblyPartsLOTs(parts);
+		}
+
+		RacingPlayerInfo bot{};
+		bot.playerID = car->GetObjectID();
+		bot.vehicleID = car->GetObjectID();
+		bot.playerIndex = m_RacingPlayers.size();
+		bot.playerLoaded = true; // There is no client to wait for
+		bot.respawnPosition = info.pos;
+		bot.respawnRotation = info.rot;
+		bot.isBot = true;
+		bot.driver = std::move(driver);
+		m_RacingPlayers.push_back(std::move(bot));
+		m_AllPlayersReady = false;
+
+		Game::entityManager->ConstructEntity(car);
+		GameMessages::SendNotifyVehicleOfRacingObject(car->GetObjectID(), m_Parent->GetObjectID(), UNASSIGNED_SYSTEM_ADDRESS);
+		GameMessages::SendVehicleSetWheelLockState(car->GetObjectID(), false, true, UNASSIGNED_SYSTEM_ADDRESS);
+
+		LOG("Added bot %llu to the race at speed %f", car->GetObjectID(), m_RacingPlayers.back().driver->GetSpeed());
+	}
+
+	Game::entityManager->SerializeEntity(m_Parent);
+}
+
+void RacingControlComponent::RewardFinish(Entity& player, const RacingPlayerInfo& info) {
+	auto* const missionComponent = player.GetComponent<MissionComponent>();
+	if (!missionComponent) return;
+
+	// Places count as if the bots weren't there. Beating nobody but bots is not a win.
+	const auto players = CountPlayers();
+	const auto place = info.finishedAmongPlayers;
+	const bool won = place == 1 && (players > 1 || m_SoloRacing);
+
+	LeaderboardManager::SaveScore(player.GetObjectID(), m_ActivityID, static_cast<float>(info.raceTime.count()) / 1000, static_cast<float>(info.bestLapTime.count()) / 1000, static_cast<float>(won));
+	// Entire race time
+	missionComponent->Progress(eMissionTaskType::RACING, info.raceTime.count(), static_cast<LWOOBJID>(eRacingTaskParam::TOTAL_TRACK_TIME));
+
+	missionComponent->Progress(eMissionTaskType::RACING, 0, static_cast<LWOOBJID>(eRacingTaskParam::COMPETED_IN_RACE)); // Progress task for competing in a race
+	missionComponent->Progress(eMissionTaskType::RACING, info.smashedTimes, static_cast<LWOOBJID>(eRacingTaskParam::SAFE_DRIVER)); // Finish a race without being smashed.
+
+	// If solo racing is enabled OR if there are 3 players in the race, progress placement tasks.
+	if (m_SoloRacing || players > 2) {
+		missionComponent->Progress(eMissionTaskType::RACING, place, static_cast<LWOOBJID>(eRacingTaskParam::FINISH_WITH_PLACEMENT)); // Finish in 1st place on a race
+		if (place == 1) {
+			missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::FIRST_PLACE_MULTIPLE_TRACKS)); // Finish in 1st place on multiple tracks.
+			missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::WIN_RACE_IN_WORLD)); // Finished first place in specific world.
+		}
+		if (place == players) {
+			missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::LAST_PLACE_FINISH)); // Finished first place in specific world.
+		}
+	}
+
+	auto* const characterComponent = player.GetComponent<CharacterComponent>();
+	if (characterComponent) characterComponent->TrackRaceCompleted(won);
+}
+
 void RacingControlComponent::OnRacingClientReady(Entity* player) {
 	// Notify the other players that this player is ready.
 
@@ -294,6 +432,9 @@ void RacingControlComponent::OnRequestDie(Entity* player, const std::u16string& 
 		if (racingPlayer.playerID != player->GetObjectID()) {
 			continue;
 		}
+
+		// Bots don't crash, and resetting one would send the reset to every client
+		if (racingPlayer.isBot) return;
 
 		auto* vehicle =
 			Game::entityManager->GetEntity(racingPlayer.vehicleID);
@@ -393,7 +534,7 @@ void RacingControlComponent::HandleMessageBoxResponse(Entity* player, int32_t bu
 			playersRating *= 2;
 		}
 
-		const auto score = playersRating * 10 + data->finished;
+		const auto score = playersRating * 10 + data->finishedAmongPlayers;
 		Loot::GiveActivityLoot(player, m_Parent->GetObjectID(), m_ActivityID, score);
 
 		// Giving rewards
@@ -511,6 +652,10 @@ RacingPlayerInfo* RacingControlComponent::GetPlayerData(LWOOBJID playerID) {
 }
 
 void RacingControlComponent::Update(float deltaTime) {
+	Update(deltaTime, std::chrono::high_resolution_clock::now());
+}
+
+void RacingControlComponent::Update(float deltaTime, const std::chrono::high_resolution_clock::time_point now) {
 	// This method is a mess.
 
 	// Pre-load routine
@@ -529,7 +674,7 @@ void RacingControlComponent::Update(float deltaTime) {
 			}
 		}
 
-		if (m_LoadedPlayers >= 2 || (m_LoadedPlayers == 1 && m_SoloRacing)) {
+		if (m_LoadedPlayers >= 2 || (m_LoadedPlayers == 1 && CanRaceAlone())) {
 			m_LoadTimer += deltaTime;
 		} else {
 			m_EmptyTimer += deltaTime;
@@ -576,6 +721,8 @@ void RacingControlComponent::Update(float deltaTime) {
 				Game::entityManager->SerializeEntity(m_Parent);
 			}
 
+			AddBots();
+
 			m_Loaded = true;
 		}
 
@@ -590,16 +737,16 @@ void RacingControlComponent::Update(float deltaTime) {
 				m_RacingPlayers[i].playerID);
 
 			if (playerEntity == nullptr) {
-				m_RacingPlayers.erase(m_RacingPlayers.begin() + i);
+				if (!m_RacingPlayers[i].isBot) --m_LoadedPlayers;
 
-				--m_LoadedPlayers;
+				m_RacingPlayers.erase(m_RacingPlayers.begin() + i);
 
 				return;
 			}
 		}
 
 		// If less then 2 players are left, send the rest back to the main world
-		if (m_LoadedPlayers < 2 && !(m_LoadedPlayers == 1 && m_SoloRacing)) {
+		if (m_LoadedPlayers < 2 && !(m_LoadedPlayers == 1 && CanRaceAlone())) {
 			for (const auto player : m_LobbyPlayers) {
 				auto* playerEntity =
 					Game::entityManager->GetEntity(player);
@@ -621,7 +768,7 @@ void RacingControlComponent::Update(float deltaTime) {
 		int32_t readyPlayers = 0;
 
 		for (const auto& player : m_RacingPlayers) {
-			if (player.playerLoaded) {
+			if (player.playerLoaded && !player.isBot) {
 				++readyPlayers;
 			}
 		}
@@ -634,6 +781,9 @@ void RacingControlComponent::Update(float deltaTime) {
 					LWOOBJID_EMPTY, UNASSIGNED_SYSTEM_ADDRESS);
 
 				for (const auto& player : m_RacingPlayers) {
+					// Bots are still where they were placed, and teleporting one would teleport every client
+					if (player.isBot) continue;
+
 					auto* vehicle =
 						Game::entityManager->GetEntity(player.vehicleID);
 					auto* playerEntity =
@@ -667,6 +817,8 @@ void RacingControlComponent::Update(float deltaTime) {
 
 				// Reset players to their start location, without smashing them
 				for (auto& player : m_RacingPlayers) {
+					if (player.isBot) continue;
+
 					auto* vehicleEntity =
 						Game::entityManager->GetEntity(player.vehicleID);
 					auto* playerEntity =
@@ -709,7 +861,7 @@ void RacingControlComponent::Update(float deltaTime) {
 
 				Game::entityManager->SerializeEntity(m_Parent);
 
-				m_StartTime = std::chrono::high_resolution_clock::now();
+				m_StartTime = now;
 			}
 
 			m_StartTimer += deltaTime;
@@ -723,6 +875,7 @@ void RacingControlComponent::Update(float deltaTime) {
 	// Race routines
 	auto* path = Game::zoneManager->GetZone()->GetPath(
 		GeneralUtils::UTF16ToWTF8(m_PathName));
+	if (!path) return;
 
 	for (auto& player : m_RacingPlayers) {
 		auto* vehicle = Game::entityManager->GetEntity(player.vehicleID);
@@ -733,11 +886,16 @@ void RacingControlComponent::Update(float deltaTime) {
 			continue;
 		}
 
+		if (player.driver) {
+			player.driver->Advance(deltaTime);
+			player.driver->Apply(*vehicle, deltaTime);
+		}
+
 		const auto vehiclePosition = vehicle->GetPosition();
 
 		// If the player is this far below the map, safe to assume they should
 		// be smashed by death plane
-		if (vehiclePosition.y < -500) {
+		if (vehiclePosition.y < -500 && !player.isBot) {
 			GameMessages::SendDie(vehicle, m_Parent->GetObjectID(),
 				LWOOBJID_EMPTY, true, eKillType::VIOLENT, u"", 0, 0, 0,
 				true, false, 0);
@@ -772,7 +930,7 @@ void RacingControlComponent::Update(float deltaTime) {
 				continue;
 			}
 
-			if (Vector3::DistanceSquared(position, vehiclePosition) > 50 * 50) {
+			if (Vector3::DistanceSquared(position, vehiclePosition) > g_waypointRadius * g_waypointRadius) {
 				++respawnIndex;
 
 				continue;
@@ -798,11 +956,10 @@ void RacingControlComponent::Update(float deltaTime) {
 
 			// Reached the start point, lapped
 			if (respawnIndex == 0) {
-				const auto now = std::chrono::high_resolution_clock::now();
 				const auto lapTime = std::chrono::duration_cast<std::chrono::milliseconds>(now - (player.lap == 0 ? m_StartTime : player.lapTime));
 
 				// Cheating check
-				if (lapTime.count() < 40000) {
+				if (lapTime < g_minLapTime) {
 					continue;
 				}
 
@@ -816,47 +973,21 @@ void RacingControlComponent::Update(float deltaTime) {
 
 				player.lap++;
 
-				auto* missionComponent =
-					playerEntity->GetComponent<MissionComponent>();
+				// Progress lap time tasks
+				auto* const missionComponent = player.isBot ? nullptr : playerEntity->GetComponent<MissionComponent>();
+				if (missionComponent) missionComponent->Progress(eMissionTaskType::RACING, lapTime.count(), static_cast<LWOOBJID>(eRacingTaskParam::LAP_TIME));
 
-				if (missionComponent != nullptr) {
+				if (player.lap == m_NumberOfLaps) {
+					m_Finished++;
+					player.finished = m_Finished;
+					player.raceTime = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_StartTime);
 
-					// Progress lap time tasks
-					missionComponent->Progress(eMissionTaskType::RACING, lapTime.count(), static_cast<LWOOBJID>(eRacingTaskParam::LAP_TIME));
+					LOG("Completed time %llums %fs", player.raceTime.count(), player.raceTime.count() / 1000.0f);
 
-					if (player.lap == m_NumberOfLaps) {
-						m_Finished++;
-						player.finished = m_Finished;
-
-						const auto raceTime = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_StartTime);
-
-						player.raceTime = raceTime;
-
-						LOG("Completed time %llums %fs", raceTime.count(), raceTime.count() / 1000.0f);
-
-						LeaderboardManager::SaveScore(playerEntity->GetObjectID(), m_ActivityID, static_cast<float>(player.raceTime.count()) / 1000, static_cast<float>(player.bestLapTime.count()) / 1000, static_cast<float>(player.finished == 1));
-						// Entire race time
-						missionComponent->Progress(eMissionTaskType::RACING, player.raceTime.count(), static_cast<LWOOBJID>(eRacingTaskParam::TOTAL_TRACK_TIME));
-
-						missionComponent->Progress(eMissionTaskType::RACING, 0, static_cast<LWOOBJID>(eRacingTaskParam::COMPETED_IN_RACE)); // Progress task for competing in a race
-						missionComponent->Progress(eMissionTaskType::RACING, player.smashedTimes, static_cast<LWOOBJID>(eRacingTaskParam::SAFE_DRIVER)); // Finish a race without being smashed.
-
-						// If solo racing is enabled OR if there are 3 players in the race, progress placement tasks.
-						if (m_SoloRacing || m_RacingPlayers.size() > 2) {
-							missionComponent->Progress(eMissionTaskType::RACING, player.finished, static_cast<LWOOBJID>(eRacingTaskParam::FINISH_WITH_PLACEMENT)); // Finish in 1st place on a race
-							if (player.finished == 1) {
-								missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::FIRST_PLACE_MULTIPLE_TRACKS)); // Finish in 1st place on multiple tracks.
-								missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::WIN_RACE_IN_WORLD)); // Finished first place in specific world.
-							}
-							if (player.finished == m_RacingPlayers.size()) {
-								missionComponent->Progress(eMissionTaskType::RACING, Game::zoneManager->GetZone()->GetWorldID(), static_cast<LWOOBJID>(eRacingTaskParam::LAST_PLACE_FINISH)); // Finished first place in specific world.
-							}
-						}
-
-						auto* characterComponent = playerEntity->GetComponent<CharacterComponent>();
-						if (characterComponent != nullptr) {
-							characterComponent->TrackRaceCompleted(m_Finished == 1);
-						}
+					if (!player.isBot) {
+						m_FinishedPlayers++;
+						player.finishedAmongPlayers = m_FinishedPlayers;
+						RewardFinish(*playerEntity, player);
 					}
 				}
 

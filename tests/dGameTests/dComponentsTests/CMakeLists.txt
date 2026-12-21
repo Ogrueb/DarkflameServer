@@ -3,6 +3,7 @@ set(DCOMPONENTS_TESTS
 	"InventoryGroupTests.cpp"
 	"ModelComponentTests.cpp"
 	"PetComponentTests.cpp"
+	"RacingControlComponentTests.cpp"
 	"SimplePhysicsComponentTests.cpp"
 	"ChoiceBuildComponentTests.cpp"
 	"SavingTests.cpp"

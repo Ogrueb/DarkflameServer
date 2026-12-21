@@ -34,6 +34,11 @@
 
 namespace {
 	const ActivityInstance g_EmptyInstance{ nullptr, CDActivities{} };
+
+	// One player is enough for a race when solo racing is on, or when bots fill up the race
+	bool CanRaceAlone() {
+		return Game::config->GetValue("solo_racing") == "1" || Game::config->GetValue<uint32_t>("race_bots") > 0;
+	}
 }
 
 ActivityComponent::ActivityComponent(Entity* parent, int32_t componentID) : Component(parent, componentID) {
@@ -55,10 +60,10 @@ void ActivityComponent::LoadActivityData(const int32_t activityId) {
 	CDActivitiesTable* activitiesTable = CDClientManager::GetTable<CDActivitiesTable>();
 	std::vector<CDActivities> activities = activitiesTable->Query([activityId](CDActivities entry) {return (entry.ActivityID == activityId); });
 
-	bool soloRacing = Game::config->GetValue("solo_racing") == "1";
+	const bool canRaceAlone = CanRaceAlone();
 	for (CDActivities activity : activities) {
 		m_ActivityInfo = activity;
-		if (static_cast<Leaderboard::Type>(activity.leaderboardType) == Leaderboard::Type::Racing && soloRacing) {
+		if (static_cast<Leaderboard::Type>(activity.leaderboardType) == Leaderboard::Type::Racing && canRaceAlone) {
 			m_ActivityInfo.minTeamSize = 1;
 			m_ActivityInfo.minTeams = 1;
 		}
@@ -93,7 +98,7 @@ void ActivityComponent::ReloadConfig() {
 	std::vector<CDActivities> activities = activitiesTable->Query([this](CDActivities entry) {return (entry.ActivityID == m_ActivityID); });
 	for (auto activity : activities) {
 		auto mapID = m_ActivityInfo.instanceMapID;
-		if (static_cast<Leaderboard::Type>(activity.leaderboardType) == Leaderboard::Type::Racing && Game::config->GetValue("solo_racing") == "1") {
+		if (static_cast<Leaderboard::Type>(activity.leaderboardType) == Leaderboard::Type::Racing && CanRaceAlone()) {
 			m_ActivityInfo.minTeamSize = 1;
 			m_ActivityInfo.minTeams = 1;
 		} else {

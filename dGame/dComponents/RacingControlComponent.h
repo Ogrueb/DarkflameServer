@@ -8,7 +8,9 @@
 #include "Entity.h"
 #include "ActivityComponent.h"
 #include "eReplicaComponentType.h"
+#include "RaceCarDriver.h"
 #include <chrono>
+#include <optional>
 
  /**
   * Information for each player in the race
@@ -99,6 +101,21 @@ struct RacingPlayerInfo {
 	 * Unused
 	 */
 	std::chrono::milliseconds raceTime;
+
+	/**
+	 * Whether this racer is driven by the server. A bot has no player entity, so its playerID is the ID of its car.
+	 */
+	bool isBot = false;
+
+	/**
+	 * The place this player finished in with bots left out, which is what rewards are based on. 0 until finished, and for bots.
+	 */
+	uint32_t finishedAmongPlayers = 0;
+
+	/**
+	 * Drives the car of a bot
+	 */
+	std::optional<RaceCarDriver> driver;
 };
 
 /**
@@ -113,6 +130,11 @@ public:
 
 	void Serialize(RakNet::BitStream& outBitStream, bool bIsInitialUpdate) override;
 	void Update(float deltaTime) override;
+
+	/**
+	 * Updates the race as if it is the given time, which lets tests run a race without waiting for it.
+	 */
+	void Update(float deltaTime, const std::chrono::high_resolution_clock::time_point now);
 
 	/**
 	 * Invoked when a player loads into the zone.
@@ -151,6 +173,11 @@ public:
 	 * Get the racing data from a player's LWOOBJID.
 	 */
 	RacingPlayerInfo* GetPlayerData(LWOOBJID playerID);
+
+	/**
+	 * Everyone in the race, bots included.
+	 */
+	const std::vector<RacingPlayerInfo>& GetRacers() const { return m_RacingPlayers; }
 
 	bool MsgConfigureRacingControl(const GameMessages::ConfigureRacingControl& msg);
 
@@ -246,6 +273,16 @@ private:
 	bool m_SoloRacing;
 
 	/**
+	 * How many bots to add to each race, from the config. 0 when bots are off.
+	 */
+	uint32_t m_BotCount{};
+
+	/**
+	 * The number of players that have finished the race, bots left out
+	 */
+	uint32_t m_FinishedPlayers{};
+
+	/**
 	 * Value for message box response to know if we are exiting the race via the activity dialogue
 	 */
 	const int32_t m_ActivityExitConfirm = 1;
@@ -265,4 +302,29 @@ private:
 	 * 
 	 */
 	int32_t m_MinimumPlayersForGroupAchievements{ 2 };
+
+	/**
+	 * Finds a spot on the starting grid. The first spot is 1.
+	 */
+	const Entity* FindStartPoint(uint32_t positionNumber) const;
+
+	/**
+	 * Whether one player is enough to hold a race
+	 */
+	bool CanRaceAlone() const { return m_SoloRacing || m_BotCount > 0; }
+
+	/**
+	 * The number of racers that are players
+	 */
+	uint32_t CountPlayers() const;
+
+	/**
+	 * Fills the spots on the starting grid after the players with bots, up to the configured amount.
+	 */
+	void AddBots();
+
+	/**
+	 * Saves the result of a player that finished the race. Never called for bots.
+	 */
+	void RewardFinish(Entity& player, const RacingPlayerInfo& info);
 };
