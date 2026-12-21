@@ -200,6 +200,12 @@ public:
 	void SetAggroRadius(float value);
 
 	/**
+	 * Sets the collision group used to detect targets. Entities that share a group (other than the dynamic one) ignore each other.
+	 * @param value the collision group to set, see eCollisionGroup
+	 */
+	void SetCollisionGroup(uint8_t value);
+
+	/**
 	 * Makes the entity look at a certain point in space
 	 * @param point the point to look at
 	 */

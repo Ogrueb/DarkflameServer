@@ -6,6 +6,7 @@
 #include "AssetManager.h"
 #include "Character.h"
 #include "ChatPackets.h"
+#include "CombatBot.h"
 #include "dConfig.h"
 #include "dNavMesh.h"
 #include "dpWorld.h"
@@ -812,6 +813,47 @@ namespace DEVGMCommands {
 		}
 
 		Game::entityManager->ConstructEntity(newEntity);
+	}
+
+	void SpawnCombatBot(Entity* entity, const SystemAddress& sysAddr, const std::string args) {
+		const auto splitArgs = GeneralUtils::SplitString(args, ' ');
+		if (splitArgs.empty()) return;
+
+		if (splitArgs[0] == "stop") {
+			const auto removed = CombatBot::RemoveAll(entity->GetObjectID());
+			ChatPackets::SendSystemMessage(sysAddr, u"Removed combat bots: " + GeneralUtils::to_u16string(removed));
+			return;
+		}
+
+		const auto lot = GeneralUtils::TryParse<LOT>(splitArgs[0]);
+		if (!lot || *lot <= 0) {
+			ChatPackets::SendSystemMessage(sysAddr, u"Invalid lot.");
+			return;
+		}
+
+		uint32_t amount = 1;
+		if (splitArgs.size() > 1) {
+			const auto amountParsed = GeneralUtils::TryParse<uint32_t>(splitArgs[1]);
+			if (!amountParsed || *amountParsed < 1 || *amountParsed > CombatBot::MaxBotsPerOwner) {
+				ChatPackets::SendSystemMessage(sysAddr, u"Invalid amount, must be between 1 and " + GeneralUtils::to_u16string(CombatBot::MaxBotsPerOwner) + u".");
+				return;
+			}
+			amount = *amountParsed;
+		}
+
+		for (uint32_t i = 0; i < amount; i++) {
+			// Spread the bots out around the user
+			const float angle = 2.0f * PI * i / CombatBot::MaxBotsPerOwner;
+			const auto position = entity->GetPosition() + NiPoint3(std::cos(angle) * 4.0f, 0.0f, std::sin(angle) * 4.0f);
+
+			auto* const bot = CombatBot::Spawn(*entity, *lot, position);
+			if (!bot) {
+				ChatPackets::SendSystemMessage(sysAddr, u"Failed to spawn combat bot. You may have too many already, or the object can't fight or move.");
+				return;
+			}
+			bot->SetVar<bool>(u"SpawnedFromSlashCommand", true);
+			ChatPackets::SendSystemMessage(sysAddr, u"Spawned combat bot: " + GeneralUtils::to_u16string(bot->GetObjectID()));
+		}
 	}
 
 	void SpawnGroup(Entity* entity, const SystemAddress& sysAddr, const std::string args) {

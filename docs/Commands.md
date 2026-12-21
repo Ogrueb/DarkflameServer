@@ -167,6 +167,7 @@ These commands are primarily for development and testing. The usage of many of t
 |setinventorysize|`/setinventorysize <size> (inventory)`|Sets your inventory size to the given size. If `inventory` is provided, the number or string will be used to set that inventory to the requested size. Aliases: `/setinvsize`, `/setinvensize`.|8|
 |setuistate|`/setuistate <ui state>`|Changes UI state|8|
 |spawn|`/spawn <id>`|Spawns an object at your location by id|8|
+|spawncombatbot|`/spawncombatbot <id> (amount)`|Prototype. Spawns combat bots with the given id that follow you and fight enemies. The id must be of an object with combat AI, such as an enemy. The amount defaults to 1, and you can have up to 3 bots. Use `/spawncombatbot stop` to remove your bots.|8|
 |spawngroup|`/spawngroup <id> <amount> <radius>`|Spawns `<amount>` of object `<id>` within the given `<radius>` from your location|8|
 |speedboost|`/speedboost <amount>`|Sets the speed multiplier to the given amount. `/speedboost 1.5` will set the speed multiplier to 1.5x the normal speed|8|
 |startcelebration|`/startcelebration <id>`|Starts a celebration effect on your character|8|

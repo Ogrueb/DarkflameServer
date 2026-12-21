@@ -1,5 +1,6 @@
 set(DGAME_DUTILITIES_SOURCES "BrickDatabase.cpp"
 	"CheatDetection.cpp"
+	"CombatBot.cpp"
 	"GUID.cpp"
 	"Loot.cpp"
 	"Mail.cpp"

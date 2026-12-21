@@ -646,6 +646,15 @@ void SlashCommandHandler::Startup() {
 	};
 	RegisterCommand(SpawnCommand);
 
+	Command SpawnCombatBotCommand{
+		.help = "Spawns allies that follow you and fight enemies",
+		.info = "Prototype. Spawns combat bots with the given id that follow you and fight enemies. The id must be of an object with combat AI, such as an enemy. The amount defaults to 1, and you can have up to 3 bots. Use `/spawncombatbot stop` to remove your bots",
+		.aliases = { "spawncombatbot" },
+		.handle = DEVGMCommands::SpawnCombatBot,
+		.requiredLevel = eGameMasterLevel::DEVELOPER
+	};
+	RegisterCommand(SpawnCombatBotCommand);
+
 	Command SpawnGroupCommand{
 		.help = "",
 		.info = "",

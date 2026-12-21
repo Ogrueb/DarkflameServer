@@ -779,6 +779,11 @@ void BaseCombatAIComponent::SetAggroRadius(const float value) {
 	m_AggroRadius = value;
 }
 
+void BaseCombatAIComponent::SetCollisionGroup(const uint8_t value) {
+	if (m_dpEntity) m_dpEntity->SetCollisionGroup(value);
+	if (m_dpEntityEnemy) m_dpEntityEnemy->SetCollisionGroup(value);
+}
+
 void BaseCombatAIComponent::LookAt(const NiPoint3& point) {
 	if (m_Stunned) {
 		return;
