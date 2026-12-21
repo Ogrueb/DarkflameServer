@@ -56,6 +56,7 @@ namespace DEVGMCommands {
 	void SetUiState(Entity* entity, const SystemAddress& sysAddr, const std::string args);
 	void Spawn(Entity* entity, const SystemAddress& sysAddr, const std::string args);
 	void SpawnGroup(Entity* entity, const SystemAddress& sysAddr, const std::string args);
+	void SpawnRaceCar(Entity* entity, const SystemAddress& sysAddr, const std::string args);
 	void SpeedBoost(Entity* entity, const SystemAddress& sysAddr, const std::string args);
 	void StartCelebration(Entity* entity, const SystemAddress& sysAddr, const std::string args);
 	void StopEffect(Entity* entity, const SystemAddress& sysAddr, const std::string args);

@@ -655,6 +655,15 @@ void SlashCommandHandler::Startup() {
 	};
 	RegisterCommand(SpawnGroupCommand);
 
+	Command SpawnRaceCarCommand{
+		.help = "Spawns a driverless race car that follows the track",
+		.info = "Prototype. Spawns a driverless race car, built from the parts of the race car in your inventory, that drives along a path from the waypoint closest to you. Speed defaults to 50, height offset to 0 and path to MainPath. Use `/spawnracecar stop` to remove all spawned race cars",
+		.aliases = { "spawnracecar" },
+		.handle = DEVGMCommands::SpawnRaceCar,
+		.requiredLevel = eGameMasterLevel::DEVELOPER
+	};
+	RegisterCommand(SpawnRaceCarCommand);
+
 	Command SpeedBoostCommand{
 		.help = "Set the players speed multiplier",
 		.info = "Sets the speed multiplier to the given amount. `/speedboost 1.5` will set the speed multiplier to 1.5x the normal speed",

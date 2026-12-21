@@ -168,6 +168,7 @@ These commands are primarily for development and testing. The usage of many of t
 |setuistate|`/setuistate <ui state>`|Changes UI state|8|
 |spawn|`/spawn <id>`|Spawns an object at your location by id|8|
 |spawngroup|`/spawngroup <id> <amount> <radius>`|Spawns `<amount>` of object `<id>` within the given `<radius>` from your location|8|
+|spawnracecar|`/spawnracecar (speed) (height offset) (path name)`|Prototype. Spawns a driverless race car, built from the parts of the race car in your inventory, that drives along a path from the waypoint closest to you. Speed defaults to 50, height offset to 0 and path to `MainPath`. Use `/spawnracecar stop` to remove all spawned race cars.|8|
 |speedboost|`/speedboost <amount>`|Sets the speed multiplier to the given amount. `/speedboost 1.5` will set the speed multiplier to 1.5x the normal speed|8|
 |startcelebration|`/startcelebration <id>`|Starts a celebration effect on your character|8|
 |stopeffect|`/stopeffect <effect id>`|Stops the given effect|8|
