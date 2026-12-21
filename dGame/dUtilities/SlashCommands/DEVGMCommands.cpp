@@ -782,39 +782,6 @@ namespace DEVGMCommands {
 		}
 	}
 
-	void Spawn(Entity* entity, const SystemAddress& sysAddr, const std::string args) {
-		const auto splitArgs = GeneralUtils::SplitString(args, ' ');
-		if (splitArgs.empty()) return;
-
-		ControllablePhysicsComponent* comp = static_cast<ControllablePhysicsComponent*>(entity->GetComponent(eReplicaComponentType::CONTROLLABLE_PHYSICS));
-		if (!comp) return;
-
-		const auto lot = GeneralUtils::TryParse<uint32_t>(splitArgs[0]);
-
-		if (!lot) {
-			ChatPackets::SendSystemMessage(sysAddr, u"Invalid lot.");
-			return;
-		}
-
-		EntityInfo info;
-		info.lot = lot.value();
-		info.pos = comp->GetPosition();
-		info.rot = comp->GetRotation();
-		info.spawner = nullptr;
-		info.spawnerID = entity->GetObjectID();
-		info.spawnerNodeID = 0;
-		info.settings.Insert<bool>(u"SpawnedFromSlashCommand", true);
-
-		Entity* newEntity = Game::entityManager->CreateEntity(info, nullptr);
-
-		if (newEntity == nullptr) {
-			ChatPackets::SendSystemMessage(sysAddr, u"Failed to spawn entity.");
-			return;
-		}
-
-		Game::entityManager->ConstructEntity(newEntity);
-	}
-
 	void SpawnCombatBot(Entity* entity, const SystemAddress& sysAddr, const std::string args) {
 		const auto splitArgs = GeneralUtils::SplitString(args, ' ');
 		if (splitArgs.empty()) return;
@@ -854,6 +821,39 @@ namespace DEVGMCommands {
 			bot->SetVar<bool>(u"SpawnedFromSlashCommand", true);
 			ChatPackets::SendSystemMessage(sysAddr, u"Spawned combat bot: " + GeneralUtils::to_u16string(bot->GetObjectID()));
 		}
+	}
+
+	void Spawn(Entity* entity, const SystemAddress& sysAddr, const std::string args) {
+		const auto splitArgs = GeneralUtils::SplitString(args, ' ');
+		if (splitArgs.empty()) return;
+
+		ControllablePhysicsComponent* comp = static_cast<ControllablePhysicsComponent*>(entity->GetComponent(eReplicaComponentType::CONTROLLABLE_PHYSICS));
+		if (!comp) return;
+
+		const auto lot = GeneralUtils::TryParse<uint32_t>(splitArgs[0]);
+
+		if (!lot) {
+			ChatPackets::SendSystemMessage(sysAddr, u"Invalid lot.");
+			return;
+		}
+
+		EntityInfo info;
+		info.lot = lot.value();
+		info.pos = comp->GetPosition();
+		info.rot = comp->GetRotation();
+		info.spawner = nullptr;
+		info.spawnerID = entity->GetObjectID();
+		info.spawnerNodeID = 0;
+		info.settings.Insert<bool>(u"SpawnedFromSlashCommand", true);
+
+		Entity* newEntity = Game::entityManager->CreateEntity(info, nullptr);
+
+		if (newEntity == nullptr) {
+			ChatPackets::SendSystemMessage(sysAddr, u"Failed to spawn entity.");
+			return;
+		}
+
+		Game::entityManager->ConstructEntity(newEntity);
 	}
 
 	void SpawnGroup(Entity* entity, const SystemAddress& sysAddr, const std::string args) {
