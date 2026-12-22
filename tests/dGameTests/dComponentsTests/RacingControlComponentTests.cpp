@@ -14,7 +14,6 @@
 #include "CDClientDatabase.h"
 #include "CDComponentsRegistryTable.h"
 #include "CDItemComponentTable.h"
-#include "CDItemSetsTable.h"
 #include "CDZoneTableTable.h"
 #include "Entity.h"
 #include "GameMessages.h"
@@ -103,6 +102,8 @@ protected:
 	std::map<LWOOBJID, ILeaderboard::Score> scores;
 	std::map<LWOOBJID, RaceCarDriver> playerDrivers;
 	RacingControlComponent* race{};
+	uint32_t packCount{};
+	uint32_t lootTableCount{};
 	std::chrono::high_resolution_clock::time_point now{ std::chrono::hours(1) };
 
 	void SetUp() override {
@@ -116,6 +117,10 @@ protected:
 		CDClientDatabase::ExecuteDML("CREATE TABLE Missions (id INTEGER, isMission INTEGER);");
 		CDClientDatabase::ExecuteDML("CREATE TABLE ItemSets (setID INTEGER, itemIDs TEXT);");
 		CDClientDatabase::ExecuteDML("CREATE TABLE ModuleComponent (id INTEGER, partCode INTEGER, buildType INTEGER);");
+		CDClientDatabase::ExecuteDML("CREATE TABLE ComponentsRegistry (id INTEGER, component_type INTEGER, component_id INTEGER);");
+		CDClientDatabase::ExecuteDML("CREATE TABLE PackageComponent (id INTEGER, LootMatrixIndex INTEGER);");
+		CDClientDatabase::ExecuteDML("CREATE TABLE LootMatrix (LootMatrixIndex INTEGER, LootTableIndex INTEGER);");
+		CDClientDatabase::ExecuteDML("CREATE TABLE LootTable (itemid INTEGER, LootTableIndex INTEGER);");
 
 		root = std::filesystem::temp_directory_path() / (std::string("dlu_racing_test_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
 		std::filesystem::create_directories(root / "res" / "maps" / "testrace");
@@ -145,10 +150,11 @@ protected:
 			{ eReplicaComponentType::MODULE_ASSEMBLY, 1 },
 			{ eReplicaComponentType::POSSESSABLE, 1 },
 		});
-		// The parts of the car that players have
-		AddModule(8129, 2, 1);
-		AddModule(8130, 2, 2);
-		AddModule(13513, 2, 3);
+		// The parts of the car that players have: a chassis, wheels and two of the body parts
+		AddModule(8129, 6, 0);
+		AddModule(8130, 6, 1);
+		AddModule(13513, 6, 2);
+		AddModule(13516, 6, 3);
 		auto& items = CDClientManager::GetEntriesMutable<CDItemComponentTable>();
 		items[CAR_LOT] = CDItemComponent{};
 		items[CAR_LOT].itemType = static_cast<uint32_t>(eItemType::VEHICLE);
@@ -163,7 +169,6 @@ protected:
 		std::erase_if(CDClientManager::GetEntriesMutable<CDActivitiesTable>(), [](const CDActivities& entry) { return entry.ActivityID == ACTIVITY_ID; });
 		CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>().clear();
 		CDClientManager::GetEntriesMutable<CDItemComponentTable>().clear();
-		CDClientManager::GetEntriesMutable<CDItemSetsTable>().clear();
 		CDZoneTableTable::entries.erase(TEST_MAP);
 		TearDownDependencies();
 		delete Game::assetManager;
@@ -180,12 +185,18 @@ protected:
 	static void AddModule(const LOT lot, const int32_t buildType, const int32_t partCode) {
 		AddToRegistry(lot, { { eReplicaComponentType::MODULE, lot } });
 		CDClientDatabase::ExecuteDML("INSERT INTO ModuleComponent VALUES (" + std::to_string(lot) + "," + std::to_string(partCode) + "," + std::to_string(buildType) + ");");
+		CDClientDatabase::ExecuteDML("INSERT INTO ComponentsRegistry VALUES (" + std::to_string(lot) + ",28," + std::to_string(lot) + ");");
 	}
 
-	static void AddItemSet(const std::string& itemIDs) {
-		CDItemSets set{};
-		set.itemIDs = itemIDs;
-		CDClientManager::GetEntriesMutable<CDItemSetsTable>().push_back(set);
+	// Adds an item pack that gives an item out of each of the loot tables
+	void AddPack(const std::vector<std::vector<LOT>>& lootTables) {
+		const auto packID = std::to_string(++packCount);
+		CDClientDatabase::ExecuteDML("INSERT INTO PackageComponent VALUES (" + packID + "," + packID + ");");
+		for (const auto& lootTable : lootTables) {
+			const auto tableID = std::to_string(++lootTableCount);
+			CDClientDatabase::ExecuteDML("INSERT INTO LootMatrix VALUES (" + packID + "," + tableID + ");");
+			for (const auto lot : lootTable) CDClientDatabase::ExecuteDML("INSERT INTO LootTable VALUES (" + std::to_string(lot) + "," + tableID + ");");
+		}
 	}
 
 	std::multiset<std::u16string> GetBotCars() const {
@@ -233,7 +244,7 @@ protected:
 		player->AddComponent<MissionComponent>(-1);
 		auto* const inventory = player->GetComponent<InventoryComponent>();
 		LwoNameValue config;
-		config.Insert<std::string>(u"assemblyPartLOTs", "1:8129+1:8130+1:13513");
+		config.Insert<std::string>(u"assemblyPartLOTs", "1:8129+1:8130+1:13513+1:13516");
 		inventory->AddItem(CAR_LOT, 1, eLootSourceType::NONE, eInventoryType::MODELS, config);
 		inventory->AddItem(COST_LOT, 1, eLootSourceType::NONE, eInventoryType::ITEMS);
 		race->OnPlayerLoaded(player);
@@ -340,7 +351,7 @@ TEST_F(RacingControlComponentTest, BotsFillTheGridBehindPlayers) {
 		EXPECT_EQ(bot.playerIndex, i);
 		const auto* const car = Game::entityManager->GetEntity(bot.vehicleID);
 		ASSERT_NE(car, nullptr);
-		EXPECT_EQ(car->GetComponent<ModuleAssemblyComponent>()->GetAssemblyPartsLOTs(), u"1:8129;1:8130;1:13513;");
+		EXPECT_EQ(car->GetComponent<ModuleAssemblyComponent>()->GetAssemblyPartsLOTs(), u"1:8129;1:8130;1:13513;1:13516;");
 		bool onStartPoint = false;
 		for (const auto* const startPoint : startPoints) {
 			if (startPoint->GetVarAsString(u"placement") == std::to_string(i + 1)) onStartPoint = startPoint->GetPosition() == car->GetPosition();
@@ -350,52 +361,49 @@ TEST_F(RacingControlComponentTest, BotsFillTheGridBehindPlayers) {
 }
 
 TEST_F(RacingControlComponentTest, BotsDriveStockCars) {
-	AddModule(9001, 2, 2);
-	AddModule(9002, 2, 3);
-	AddModule(9003, 2, 2);
-	AddModule(9004, 2, 3);
-	AddItemSet("9002, 9001"); // without the chassis, and in another order than cars are built
-	AddItemSet("8129,,9003,9004,"); // stray separators
+	AddModule(9001, 6, 2);
+	AddModule(9002, 6, 3);
+	AddModule(9003, 6, 2);
+	AddModule(9004, 6, 3);
+	AddModule(9005, 6, 1);
+	AddPack({ { 9002 }, { 9001 } }); // without wheels, and in another order than cars are built
+	AddPack({ { 9005, 9003, 9004 } }); // with wheels, and all in one loot table
+	AddPack({ { 9001 }, { 9002 } }); // the same car again
 	setenv("RACE_BOTS", "2", 1);
 	CreateRace();
 	AddPlayer();
 	Run(16.0f);
-	EXPECT_EQ(GetBotCars(), (std::multiset<std::u16string>{ u"1:8129;1:9001;1:9002;", u"1:8129;1:9003;1:9004;" }));
+	EXPECT_EQ(GetBotCars(), (std::multiset<std::u16string>{ u"1:8129;1:8130;1:9001;1:9002;", u"1:8129;1:9005;1:9003;1:9004;" }));
 }
 
 TEST_F(RacingControlComponentTest, BotsShareStockCarsWhenThereAreTooFew) {
-	AddModule(9001, 2, 2);
-	AddModule(9002, 2, 3);
-	AddItemSet("9001,9002");
+	AddModule(9001, 6, 2);
+	AddModule(9002, 6, 3);
+	AddPack({ { 9001 }, { 9002 } });
 	setenv("RACE_BOTS", "3", 1);
 	CreateRace();
 	AddPlayer();
 	Run(16.0f);
-	EXPECT_EQ(GetBotCars().count(u"1:8129;1:9001;1:9002;"), 3);
+	EXPECT_EQ(GetBotCars().count(u"1:8129;1:8130;1:9001;1:9002;"), 3);
 }
 
-TEST_F(RacingControlComponentTest, SetsThatAreNotCarsAreNotUsed) {
-	AddModule(9001, 2, 2);
-	AddModule(9002, 2, 3);
-	AddModule(9003, 2, 3);
-	AddModule(9004, 2, 4);
-	AddModule(9011, 1, 2);
-	AddModule(9012, 1, 3);
-	AddToRegistry(9021, { { eReplicaComponentType::ITEM, 9021 } });
-	AddItemSet("9011,9012"); // a rocket
-	AddItemSet("9021"); // clothes
-	AddItemSet("9001,9002,9021"); // a car with clothes
-	AddItemSet("9001"); // misses a part
-	AddItemSet("8129"); // only the chassis
-	AddItemSet("9001,9002,9003"); // two parts for one spot
-	AddItemSet("9001,9002,9004"); // a part that cars don't have
-	for (const auto* const itemIDs : { "", " ", ",", "abc", "9001,9002x", "99999999999999999999" }) AddItemSet(itemIDs);
+TEST_F(RacingControlComponentTest, PacksThatAreNotCarsAreNotUsed) {
+	AddModule(9001, 6, 2);
+	AddModule(9002, 6, 3);
+	AddModule(9003, 6, 3);
+	AddModule(9011, 3, 2);
+	AddModule(9012, 3, 3);
+	AddPack({ { 9011 }, { 9012 } }); // a rocket
+	AddPack({ { COST_LOT } }); // not parts at all
+	AddPack({ { 9001 } }); // misses a part
+	AddPack({ { 8129 }, { 8130 } }); // only a chassis and wheels
+	AddPack({ { 9001 }, { 9002, 9003 } }); // a random part
 	setenv("RACE_BOTS", "2", 1);
 	CreateRace();
 	AddPlayer();
 	Run(16.0f);
 	// Both get a copy of the player's car
-	EXPECT_EQ(GetBotCars().count(u"1:8129;1:8130;1:13513;"), 2);
+	EXPECT_EQ(GetBotCars().count(u"1:8129;1:8130;1:13513;1:13516;"), 2);
 }
 
 TEST_F(RacingControlComponentTest, BotsNeverExceedTheGrid) {
