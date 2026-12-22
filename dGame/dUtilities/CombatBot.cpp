@@ -25,6 +25,8 @@ namespace {
 	constexpr float g_updateInterval = 0.5f;
 	constexpr float g_followDistance = 12.0f; // Idle bots further away than this walk to their owner
 	constexpr float g_warpDistance = 60.0f; // Idle bots further away than this are moved to their owner
+	constexpr float g_assistRadius = 40.0f; // Enemies further away from the owner than this aren't worth leaving them for
+	constexpr float g_assistThreat = 1000000.0f; // More threat than any amount of damage causes
 	constexpr float g_deadTargetIgnoreTime = 15.0f; // Longer than the 12 seconds a death animation can keep an entity around
 
 	std::vector<Entity*> GetBots(const LWOOBJID ownerID) {
@@ -33,6 +35,51 @@ namespace {
 			if (bot && !bot->GetIsDead() && bot->GetVar<LWOOBJID>(g_ownerVariable) == ownerID) bots.push_back(bot);
 		}
 		return bots;
+	}
+
+	/**
+	 * Finds the enemy the bot should help its owner with
+	 * @return the enemy, or LWOOBJID_EMPTY if the owner isn't fighting anything in range
+	 */
+	LWOOBJID FindAssistTarget(const Entity& bot, const BaseCombatAIComponent& combatAI, const Entity& owner) {
+		const auto ownerID = owner.GetObjectID();
+		const auto bots = GetBots(ownerID);
+		auto bestTarget = LWOOBJID_EMPTY;
+		float bestScore{};
+
+		for (auto* const enemy : Game::entityManager->GetEntitiesByComponent(eReplicaComponentType::BASE_COMBAT_AI)) {
+			if (!enemy || enemy == &bot || enemy->GetIsDead()) continue;
+			if (NiPoint3::DistanceSquared(enemy->GetPosition(), owner.GetPosition()) > g_assistRadius * g_assistRadius) continue;
+
+			auto* const enemyAI = enemy->GetComponent<BaseCombatAIComponent>();
+			if (!enemyAI) continue;
+
+			const auto enemyID = enemy->GetObjectID();
+			const bool attacksOwner = enemyAI->GetTarget() == ownerID;
+			const bool attackedByOwner = enemyAI->GetThreat(ownerID) > 0.0f;
+			if ((!attacksOwner && !attackedByOwner) || !combatAI.IsEnemy(enemyID)) continue;
+
+			// Protecting the owner comes first, then what they are attacking. Otherwise prefer close enemies.
+			float score = -NiPoint3::Distance(enemy->GetPosition(), bot.GetPosition());
+			if (attacksOwner) score += 100.0f;
+			if (attackedByOwner) score += 50.0f;
+
+			// Don't switch back and forth between similar enemies
+			if (combatAI.GetTarget() == enemyID) score += 15.0f;
+
+			// Spread out over the enemies
+			for (const auto* const other : bots) {
+				const auto* const otherAI = other != &bot ? other->GetComponent<BaseCombatAIComponent>() : nullptr;
+				if (otherAI && otherAI->GetTarget() == enemyID) score -= 20.0f;
+			}
+
+			if (bestTarget == LWOOBJID_EMPTY || score > bestScore) {
+				bestTarget = enemyID;
+				bestScore = score;
+			}
+		}
+
+		return bestTarget;
 	}
 
 	void UpdateBot(Entity& bot, const Entity& owner) {
@@ -47,6 +94,14 @@ namespace {
 		// The combat AI holds on to a target until its entity is gone, which would leave the bot staring at a corpse.
 		const auto* const target = combatAI->GetTargetEntity();
 		if (target && target->GetIsDead()) combatAI->IgnoreThreat(target->GetObjectID(), g_deadTargetIgnoreTime);
+
+		// Left alone, the combat AI goes for whoever is closest or hurt it the most. Go through threat rather than setting
+		// the target, as the combat AI reconsiders its target whenever the bot is hit.
+		const auto assistTarget = FindAssistTarget(bot, *combatAI, owner);
+		if (assistTarget != LWOOBJID_EMPTY && assistTarget != combatAI->GetTarget()) {
+			combatAI->SetThreat(combatAI->GetTarget(), 0.0f);
+			combatAI->SetThreat(assistTarget, g_assistThreat);
+		}
 
 		if (combatAI->GetTarget() != LWOOBJID_EMPTY || combatAI->GetStunned() || owner.GetIsDead()) return;
 

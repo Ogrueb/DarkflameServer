@@ -203,6 +203,69 @@ TEST_F(CombatBotTest, EnemyMovesOnFromDeadBot) {
 	EXPECT_EQ(enemy->GetComponent<BaseCombatAIComponent>()->GetTarget(), second->GetObjectID());
 }
 
+// Creates an enemy that survives the test and doesn't fight back
+Entity* CreateDummy(Entity* const enemy) {
+	auto* const destroyable = enemy->GetComponent<DestroyableComponent>();
+	destroyable->SetMaxHealth(1000.0f);
+	destroyable->SetHealth(1000);
+	enemy->GetComponent<BaseCombatAIComponent>()->SetDisabled(true);
+	return enemy;
+}
+
+TEST_F(CombatBotTest, BotAssistsOwner) {
+	auto* const near = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(8.0f, 0.0f, 0.0f)));
+	auto* const attacked = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(5.0f, 0.0f, 18.0f)));
+	auto* const attacker = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(5.0f, 0.0f, -18.0f)));
+	auto* const bot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f));
+	ASSERT_NE(bot, nullptr);
+	const auto* const combatAI = bot->GetComponent<BaseCombatAIComponent>();
+
+	// Fights what is closest while the owner is idle
+	Run(6.0f);
+	ASSERT_EQ(combatAI->GetTarget(), near->GetObjectID());
+
+	// Helps with what the owner attacks, and stays on it when hit by something else
+	attacked->GetComponent<BaseCombatAIComponent>()->Taunt(owner->GetObjectID(), 10.0f);
+	Run(3.0f);
+	ASSERT_EQ(combatAI->GetTarget(), attacked->GetObjectID());
+	bot->GetComponent<BaseCombatAIComponent>()->Taunt(near->GetObjectID(), 500.0f);
+	Run(3.0f);
+	ASSERT_EQ(combatAI->GetTarget(), attacked->GetObjectID());
+
+	// Protecting the owner is more important
+	attacker->GetComponent<BaseCombatAIComponent>()->SetTarget(owner->GetObjectID());
+	Run(3.0f);
+	EXPECT_EQ(combatAI->GetTarget(), attacker->GetObjectID());
+}
+
+TEST_F(CombatBotTest, BotDoesNotAssistFarAway) {
+	auto* const near = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(8.0f, 0.0f, 0.0f)));
+	auto* const far = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(5.0f, 0.0f, 60.0f)));
+	far->GetComponent<BaseCombatAIComponent>()->Taunt(owner->GetObjectID(), 10.0f);
+	auto* const bot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f));
+	ASSERT_NE(bot, nullptr);
+
+	Run(6.0f);
+	EXPECT_EQ(bot->GetComponent<BaseCombatAIComponent>()->GetTarget(), near->GetObjectID());
+}
+
+TEST_F(CombatBotTest, BotsSpreadOverAttackers) {
+	auto* const first = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(8.0f, 0.0f, 4.0f)));
+	auto* const second = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(8.0f, 0.0f, -8.0f)));
+	for (auto* const enemy : { first, second }) enemy->GetComponent<BaseCombatAIComponent>()->SetTarget(owner->GetObjectID());
+	auto* const firstBot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f));
+	auto* const secondBot = SpawnBot(NiPoint3(5.0f, 0.0f, 1.0f));
+	ASSERT_NE(firstBot, nullptr);
+	ASSERT_NE(secondBot, nullptr);
+
+	Run(8.0f);
+	const auto firstTarget = firstBot->GetComponent<BaseCombatAIComponent>()->GetTarget();
+	const auto secondTarget = secondBot->GetComponent<BaseCombatAIComponent>()->GetTarget();
+	EXPECT_NE(firstTarget, LWOOBJID_EMPTY);
+	EXPECT_NE(secondTarget, LWOOBJID_EMPTY);
+	EXPECT_NE(firstTarget, secondTarget);
+}
+
 TEST_F(CombatBotTest, BotFollowsOwner) {
 	auto* const bot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f));
 	ASSERT_NE(bot, nullptr);
