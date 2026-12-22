@@ -324,6 +324,11 @@ private:
 	void AddBots();
 
 	/**
+	 * Finds the cars for bots to drive, in random order. Bots get stock cars, or a copy of a player's car if there are none.
+	 */
+	std::vector<std::u16string> FindBotCars() const;
+
+	/**
 	 * Saves the result of a player that finished the race. Never called for bots.
 	 */
 	void RewardFinish(Entity& player, const RacingPlayerInfo& info);

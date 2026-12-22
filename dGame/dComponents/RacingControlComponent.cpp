@@ -12,6 +12,7 @@
 #include "Item.h"
 #include "MissionComponent.h"
 #include "ModuleAssemblyComponent.h"
+#include "RaceCarKits.h"
 #include "PossessableComponent.h"
 #include "PossessorComponent.h"
 #include "eRacingTaskParam.h"
@@ -291,6 +292,29 @@ uint32_t RacingControlComponent::CountPlayers() const {
 	return std::ranges::count(m_RacingPlayers, false, &RacingPlayerInfo::isBot);
 }
 
+std::vector<std::u16string> RacingControlComponent::FindBotCars() const {
+	std::u16string playerCar;
+	for (const auto& racer : m_RacingPlayers) {
+		const auto* const vehicle = Game::entityManager->GetEntity(racer.vehicleID);
+		const auto* const moduleAssemblyComponent = vehicle ? vehicle->GetComponent<ModuleAssemblyComponent>() : nullptr;
+		if (!moduleAssemblyComponent || moduleAssemblyComponent->GetAssemblyPartsLOTs().empty()) continue;
+
+		const auto& parts = moduleAssemblyComponent->GetAssemblyPartsLOTs();
+		auto kits = RaceCarKits::Find(parts);
+		if (!kits.empty()) {
+			LOG("Found %zu stock cars for bots", kits.size());
+			std::ranges::shuffle(kits, Game::randomEngine);
+			return kits;
+		}
+		// Setting the parts adds the last separator again
+		if (playerCar.empty()) playerCar = parts.substr(0, parts.find_last_not_of(u';') + 1);
+	}
+
+	LOG("Found no stock cars for bots, so they drive a copy of a player's car");
+	if (playerCar.empty()) return {};
+	return { playerCar };
+}
+
 void RacingControlComponent::AddBots() {
 	// Bots only fill up a race that has players in it
 	if (m_BotCount == 0 || m_RacingPlayers.empty()) return;
@@ -300,13 +324,7 @@ void RacingControlComponent::AddBots() {
 	std::vector<NiPoint3> waypoints;
 	for (const auto& waypoint : path->pathWaypoints) waypoints.push_back(waypoint.position);
 
-	// There is no known list of parts that make a good car, so bots drive a copy of a player's car
-	std::u16string parts;
-	const auto* const playerCar = Game::entityManager->GetEntity(m_RacingPlayers.front().vehicleID);
-	const auto* const playerParts = playerCar ? playerCar->GetComponent<ModuleAssemblyComponent>() : nullptr;
-	if (playerParts) parts = playerParts->GetAssemblyPartsLOTs();
-	// Setting the parts adds the last separator again
-	if (!parts.empty() && parts.back() == u';') parts.pop_back();
+	const auto cars = FindBotCars();
 
 	float speed = Game::config->GetValue<float>("race_bot_speed", g_defaultBotSpeed);
 	// Written so that NaN is rejected too
@@ -343,7 +361,7 @@ void RacingControlComponent::AddBots() {
 		auto* const moduleAssemblyComponent = car->GetComponent<ModuleAssemblyComponent>();
 		if (moduleAssemblyComponent) {
 			moduleAssemblyComponent->SetUseOptionalParts(false);
-			moduleAssemblyComponent->SetAssemblyPartsLOTs(parts);
+			if (!cars.empty()) moduleAssemblyComponent->SetAssemblyPartsLOTs(cars[i % cars.size()]);
 		}
 
 		RacingPlayerInfo bot{};
