@@ -30,6 +30,7 @@ namespace {
 	constexpr float g_updateInterval = 0.5f;
 	constexpr float g_followDistance = 12.0f; // Idle bots further away than this walk to their owner
 	constexpr float g_warpDistance = 60.0f; // Idle bots further away than this are moved to their owner
+	constexpr float g_followSpeed = 20.0f; // A bit faster than players run, so that bots can catch up
 	constexpr float g_assistRadius = 40.0f; // Enemies further away from the owner than this aren't worth leaving them for
 	constexpr float g_assistThreat = 1000000.0f; // More threat than any amount of damage causes
 	constexpr float g_deadTargetIgnoreTime = 15.0f; // Longer than the 12 seconds a death animation can keep an entity around
@@ -125,12 +126,18 @@ namespace {
 			combatAI->SetThreat(assistTarget, g_assistThreat);
 		}
 
+		// Only hurry to keep up with the owner, not in fights
+		const auto baseSpeed = MovementAIComponent::GetBaseSpeed(bot.GetLOT());
+		movementAI->SetBaseSpeed(baseSpeed);
+
 		if (combatAI->GetTarget() != LWOOBJID_EMPTY || combatAI->GetStunned() || owner.GetIsDead()) return;
 
 		const auto distanceSquared = NiPoint3::DistanceSquared(bot.GetPosition(), ownerPosition);
 		if (distanceSquared > g_warpDistance * g_warpDistance) {
 			movementAI->Warp(ownerPosition);
 		} else if (distanceSquared > g_followDistance * g_followDistance) {
+			movementAI->SetBaseSpeed(std::max(baseSpeed, g_followSpeed));
+			movementAI->SetCurrentSpeed(1.0f);
 			// Don't restart the path if the bot is already on its way
 			if (NiPoint3::DistanceSquared(movementAI->GetDestination(), ownerPosition) < g_followDistance * g_followDistance) return;
 			movementAI->SetHaltDistance(g_followDistance / 2.0f);

@@ -210,6 +210,12 @@ public:
 	static float GetBaseSpeed(LOT lot);
 
 	/**
+	 * Sets the base speed of this entity, which its other speeds are multiplied with
+	 * @param value the base speed to set
+	 */
+	void SetBaseSpeed(const float value) { m_BaseSpeed = value; }
+
+	/**
 	 * Returns the total distance remaining along the current path, following the
 	 * interpolated waypoints from the entity's current position to the final destination.
 	 * @return the total remaining path distance in world units

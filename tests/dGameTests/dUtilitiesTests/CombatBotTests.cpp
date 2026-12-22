@@ -31,6 +31,7 @@ namespace {
 	constexpr LOT g_survivalLot = 102;
 	constexpr LOT g_playerLot = 103; // Can die, unlike the owner
 	constexpr LOT g_rangedLot = 104; // Can't hit anything closer than 7 units
+	constexpr LOT g_slowLot = 105;
 	constexpr int32_t g_survivalActivity = 9102;
 
 	// Environment variables override the config
@@ -91,6 +92,7 @@ protected:
 			INSERT INTO ComponentsRegistry VALUES (101, 1, 1), (101, 7, 1), (101, 9, 1), (101, 60, 2);
 			INSERT INTO ComponentsRegistry VALUES (102, 39, 9102), (103, 1, 1), (103, 7, 2);
 			INSERT INTO ComponentsRegistry VALUES (104, 1, 1), (104, 7, 1), (104, 9, 1), (104, 60, 1);
+			INSERT INTO ComponentsRegistry VALUES (105, 1, 2), (105, 7, 1), (105, 9, 1), (105, 60, 1);
 			CREATE TABLE BaseCombatAIComponent (id INT, aggroRadius REAL, tetherSpeed REAL, pursuitSpeed REAL, softTetherRadius REAL, hardTetherRadius REAL, minRoundLength REAL, maxRoundLength REAL, combatRoundLength REAL);
 			INSERT INTO BaseCombatAIComponent VALUES (1, 25, 4, 2, 25, 100, 1, 1, 1), (2, 25, 0, 0, 25, 100, 1, 1, 1);
 			CREATE TABLE Factions (faction INT, enemyList TEXT);
@@ -100,9 +102,9 @@ protected:
 			CREATE TABLE CurrencyTable (currencyIndex INT, npcminlevel INT, minvalue INT, maxvalue INT, id INT);
 			CREATE TABLE LootMatrix (LootMatrixIndex INT);
 			CREATE TABLE PhysicsComponent (id INT, static REAL, physics_asset TEXT, speed REAL, playerHeight REAL, playerRadius REAL, pcShapeType INT, collisionGroup INT);
-			INSERT INTO PhysicsComponent VALUES (1, 0, '', 10, 4, 1, 0, 12);
+			INSERT INTO PhysicsComponent VALUES (1, 0, '', 10, 4, 1, 0, 12), (2, 0, '', 5, 4, 1, 0, 12);
 			CREATE TABLE ObjectSkills (objectTemplate INT, skillID INT, castOnType INT, AICombatWeight INT);
-			INSERT INTO ObjectSkills VALUES (100, 1, 0, 1), (101, 1, 0, 1), (104, 2, 0, 1);
+			INSERT INTO ObjectSkills VALUES (100, 1, 0, 1), (101, 1, 0, 1), (104, 2, 0, 1), (105, 1, 0, 1);
 			CREATE TABLE SkillBehavior (skillID INT, behaviorID INT, imaginationcost INT, cooldowngroup INT, cooldown REAL);
 			INSERT INTO SkillBehavior VALUES (1, 10, 0, 0, 1), (2, 12, 0, 0, 1);
 			CREATE TABLE BehaviorTemplate (behaviorID INT, templateID INT, effectID INT, effectHandle TEXT);
@@ -316,6 +318,19 @@ TEST_F(CombatBotTest, BotFollowsOwner) {
 	owner->SetPosition(NiPoint3(1000.0f, 0.0f, 1000.0f));
 	Run(1.0f);
 	EXPECT_LT(NiPoint3::Distance(bot->GetPosition(), owner->GetPosition()), 25.0f);
+}
+
+TEST_F(CombatBotTest, SlowBotKeepsUpWithOwner) {
+	auto* const bot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f), g_slowLot);
+	ASSERT_NE(bot, nullptr);
+	Run(5.0f);
+
+	// Players run at about 16 units per second. Stay below the distance at which bots are warped.
+	for (int32_t i = 0; i < 100; i++) {
+		owner->SetPosition(owner->GetPosition() + NiPoint3(1.6f, 0.0f, 0.0f));
+		Run(0.1f);
+		ASSERT_LT(NiPoint3::Distance(bot->GetPosition(), owner->GetPosition()), 40.0f);
+	}
 }
 
 TEST_F(CombatBotTest, RangedBotBacksAwayToAttack) {
