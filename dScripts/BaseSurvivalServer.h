@@ -10,6 +10,7 @@ struct GameState {
 	uint32_t totalSpawned = 0;
 	uint32_t rewardTick = 0;
 	uint32_t waveNumber = 1;
+	bool hasBots = false; // Whether bots took part in the current game, even if they are gone by now
 };
 
 /**
@@ -134,6 +135,17 @@ private:
 	void GameOver(Entity* self);
 
 	void StartWaves(Entity* self);
+
+	/**
+	 * Fills the empty slots of the team with bots, up to the configured amount
+	 */
+	void SpawnBots();
+
+	/**
+	 * Removes the bots of all players
+	 */
+	void RemoveBots() const;
+
 	static void ActivateSpawnerNetwork(SpawnerNetworkCollection& spawnerNetworkCollection);
 	void SpawnerReset(SpawnerNetworkCollection& spawnerNetworkCollection, bool hardReset = true);
 	void SpawnerUpdate(Entity* self, SpawnerNetworkCollection& spawnerNetworkCollection, uint32_t amount = 0);

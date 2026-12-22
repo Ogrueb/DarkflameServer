@@ -1,9 +1,14 @@
 #include "CombatBot.h"
 
+#include <cstdlib>
+#include <map>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include "GameMessages.h"
 #include "BaseCombatAIComponent.h"
+#include "CDActivitiesTable.h"
 #include "CDBehaviorParameterTable.h"
 #include "CDBehaviorTemplateTable.h"
 #include "CDClientDatabase.h"
@@ -16,11 +21,38 @@
 #include "Entity.h"
 #include "eReplicaComponentType.h"
 #include "GameDependencies.h"
+#include "ScriptedActivityComponent.h"
+#include "ZoneAgSurvival.h"
 
 namespace {
 	constexpr LOT g_ownerLot = 50; // Has a position and nothing else
 	constexpr LOT g_enemyLot = 100;
 	constexpr LOT g_immobileLot = 101; // Has combat AI but can't move
+	constexpr LOT g_survivalLot = 102;
+	constexpr LOT g_playerLot = 103; // Can die, unlike the owner
+	constexpr int32_t g_survivalActivity = 9102;
+
+	// Environment variables override the config
+	void SetConfig(const char* const name, const char* const value) {
+#ifdef _WIN32
+		_putenv_s(name, value);
+#else
+		setenv(name, value, 1);
+#endif
+	}
+
+	// Remembers the scores that are saved. The scores outlive the database, which the fixture hands over.
+	class ScoreDatabase final : public TestSQLDatabase {
+	public:
+		explicit ScoreDatabase(std::map<LWOOBJID, ILeaderboard::Score>& scores) : m_Scores(scores) {}
+
+		void SaveScore(const LWOOBJID playerId, const uint32_t gameId, const Score& score) override {
+			m_Scores[playerId] = score;
+		}
+
+	private:
+		std::map<LWOOBJID, ILeaderboard::Score>& m_Scores;
+	};
 }
 
 // Runs the real combat AI, skills and physics against a small made up client database.
@@ -56,12 +88,13 @@ protected:
 			INSERT INTO ComponentsRegistry VALUES (50, 3, 1);
 			INSERT INTO ComponentsRegistry VALUES (100, 1, 1), (100, 7, 1), (100, 9, 1), (100, 60, 1);
 			INSERT INTO ComponentsRegistry VALUES (101, 1, 1), (101, 7, 1), (101, 9, 1), (101, 60, 2);
+			INSERT INTO ComponentsRegistry VALUES (102, 39, 9102), (103, 1, 1), (103, 7, 2);
 			CREATE TABLE BaseCombatAIComponent (id INT, aggroRadius REAL, tetherSpeed REAL, pursuitSpeed REAL, softTetherRadius REAL, hardTetherRadius REAL, minRoundLength REAL, maxRoundLength REAL, combatRoundLength REAL);
 			INSERT INTO BaseCombatAIComponent VALUES (1, 25, 4, 2, 25, 100, 1, 1, 1), (2, 25, 0, 0, 25, 100, 1, 1, 1);
 			CREATE TABLE Factions (faction INT, enemyList TEXT);
 			INSERT INTO Factions VALUES (1, '4'), (4, '1');
 			CREATE TABLE DestructibleComponent (id INT, faction INT, factionList TEXT, life INT, imagination INT, LootMatrixIndex INT, CurrencyIndex INT, level INT, armor REAL, death_behavior INT, isnpc INT, attack_priority INT, isSmashable INT, difficultyLevel INT);
-			INSERT INTO DestructibleComponent VALUES (1, 4, '4', 10, 0, -1, -1, 1, 0, 0, 0, 1, 0, 1);
+			INSERT INTO DestructibleComponent VALUES (1, 4, '4', 10, 0, -1, -1, 1, 0, 0, 0, 1, 0, 1), (2, 1, '1', 10, 0, -1, -1, 1, 0, 0, 0, 1, 0, 1);
 			CREATE TABLE CurrencyTable (currencyIndex INT, npcminlevel INT, minvalue INT, maxvalue INT, id INT);
 			CREATE TABLE LootMatrix (LootMatrixIndex INT);
 			CREATE TABLE PhysicsComponent (id INT, static REAL, physics_asset TEXT, speed REAL, playerHeight REAL, playerRadius REAL, pcShapeType INT, collisionGroup INT);
@@ -308,4 +341,155 @@ TEST_F(CombatBotTest, UnsuitableTemplatesAreRefused) {
 	EXPECT_EQ(CombatBot::Spawn(*owner, g_ownerLot, NiPoint3Constant::ZERO), nullptr);
 	EXPECT_EQ(CombatBot::Spawn(*owner, g_immobileLot, NiPoint3Constant::ZERO), nullptr);
 	EXPECT_EQ(CombatBot::GetBotCount(owner->GetObjectID()), 0);
+}
+
+// Plays Avant Gardens Survival without its map, so there are no enemies or spawn points
+class SurvivalBotTest : public CombatBotTest {
+protected:
+	std::map<LWOOBJID, ILeaderboard::Score> scores;
+	ZoneAgSurvival script;
+	Entity* zoneControl{};
+	std::vector<Entity*> players;
+
+	void SetUp() override {
+		CombatBotTest::SetUp();
+		Database::_setDatabase(new ScoreDatabase(scores));
+
+		CDActivities activity{};
+		activity.ActivityID = g_survivalActivity;
+		activity.instanceMapID = -1;
+		activity.optionalCostLOT = -1;
+		CDClientManager::GetEntriesMutable<CDActivitiesTable>().push_back(activity);
+
+		zoneControl = CreateEntity(g_survivalLot, NiPoint3Constant::ZERO);
+		ASSERT_NE(zoneControl->GetComponent<ScriptedActivityComponent>(), nullptr);
+		SetBots("3", "100");
+	}
+
+	void TearDown() override {
+		SetConfig("SURVIVAL_BOTS", "");
+		SetConfig("SURVIVAL_BOT_LOTS", "");
+		std::erase_if(CDClientManager::GetEntriesMutable<CDActivitiesTable>(), [](const CDActivities& entry) { return entry.ActivityID == g_survivalActivity; });
+		CombatBotTest::TearDown();
+	}
+
+	static void SetBots(const char* const amount, const char* const lots) {
+		SetConfig("SURVIVAL_BOTS", amount);
+		SetConfig("SURVIVAL_BOT_LOTS", lots);
+	}
+
+	void Load(const uint32_t playerCount) {
+		script.OnStartup(zoneControl);
+		for (uint32_t i = 0; i < playerCount; i++) {
+			players.push_back(CreateEntity(g_playerLot, NiPoint3(10.0f * i, 0.0f, 0.0f)));
+			script.OnPlayerLoaded(zoneControl, players.back());
+		}
+	}
+
+	void StartGame() {
+		script.OnFireEventServerSide(zoneControl, nullptr, "start", 0, 0, 0);
+	}
+
+	void Kill(Entity* const player) {
+		auto* const destroyable = player->GetComponent<DestroyableComponent>();
+		destroyable->SetArmor(0);
+		destroyable->SetHealth(0);
+		script.OnPlayerDied(zoneControl, player);
+	}
+
+	uint32_t CountBots() const {
+		uint32_t count = 0;
+		for (const auto* const player : players) count += CombatBot::GetBotCount(player->GetObjectID());
+		return count;
+	}
+};
+
+TEST_F(SurvivalBotTest, BotsAreOffByDefault) {
+	SetConfig("SURVIVAL_BOTS", "");
+	SetConfig("SURVIVAL_BOT_LOTS", "");
+	Load(1);
+	StartGame();
+	EXPECT_EQ(CountBots(), 0);
+
+	Kill(players[0]);
+	EXPECT_EQ(scores.size(), 1);
+}
+
+TEST_F(SurvivalBotTest, BotsFillEmptySlots) {
+	Load(1);
+	EXPECT_EQ(CountBots(), 0);
+	StartGame();
+	EXPECT_EQ(CountBots(), 3);
+}
+
+TEST_F(SurvivalBotTest, BotsAreSharedBetweenPlayers) {
+	Load(2);
+	StartGame();
+	for (const auto* const player : players) EXPECT_EQ(CombatBot::GetBotCount(player->GetObjectID()), 1);
+}
+
+TEST_F(SurvivalBotTest, FullTeamGetsNoBots) {
+	Load(4);
+	StartGame();
+	EXPECT_EQ(CountBots(), 0);
+
+	for (auto* const player : players) Kill(player);
+	EXPECT_EQ(scores.size(), 4);
+}
+
+TEST_F(SurvivalBotTest, AmountIsConfigurable) {
+	SetBots("1", "100");
+	Load(1);
+	StartGame();
+	EXPECT_EQ(CountBots(), 1);
+}
+
+TEST_F(SurvivalBotTest, BadConfigIsHarmless) {
+	Load(1);
+	for (const auto* const lots : { "", "abc", "50", "0,-1" }) {
+		SetBots("99", lots);
+		StartGame();
+		EXPECT_EQ(CountBots(), 0) << lots;
+	}
+
+	// No bots took part, so this counts
+	Kill(players[0]);
+	EXPECT_EQ(scores.size(), 1);
+}
+
+TEST_F(SurvivalBotTest, GameEndsWithThePlayersAndIsNotSaved) {
+	Load(2);
+	StartGame();
+	Kill(players[0]);
+	EXPECT_EQ(CountBots(), 2);
+
+	Kill(players[1]);
+	EXPECT_EQ(CountBots(), 0);
+	EXPECT_TRUE(scores.empty());
+}
+
+TEST_F(SurvivalBotTest, DeadBotsStillKeepScoreOffLeaderboard) {
+	Load(1);
+	StartGame();
+	ASSERT_EQ(CombatBot::RemoveAll(players[0]->GetObjectID()), 3);
+
+	Kill(players[0]);
+	EXPECT_TRUE(scores.empty());
+}
+
+TEST_F(SurvivalBotTest, ReplayGetsNewBots) {
+	Load(1);
+	StartGame();
+	Kill(players[0]);
+	players[0]->GetComponent<DestroyableComponent>()->SetHealth(10);
+
+	StartGame();
+	EXPECT_EQ(CountBots(), 3);
+
+	// And without bots the next game counts again
+	SetBots("0", "100");
+	StartGame();
+	EXPECT_EQ(CountBots(), 0);
+	Kill(players[0]);
+	EXPECT_EQ(scores.size(), 1);
 }

@@ -10,6 +10,13 @@
 #include "Character.h"
 #include "Game.h"
 #include "dConfig.h"
+#include "CombatBot.h"
+
+#include <algorithm>
+
+namespace {
+	constexpr uint32_t g_maxTeamSize = 4;
+}
 
 void BaseSurvivalServer::SetGameVariables(Entity* self) {
 	this->constants = std::move(GetConstants());
@@ -306,9 +313,53 @@ void BaseSurvivalServer::StartWaves(Entity* self) {
 	self->SetVar<bool>(FirstTimeDoneVariable, true);
 	self->SetVar<std::string>(MissionTypeVariable, state.players.size() == 1 ? "survival_time_solo" : "survival_time_team");
 
+	SpawnBots();
+
 	ActivateSpawnerNetwork(spawnerNetworks.smashNetworks);
 	self->SetNetworkVar<bool>(WavesStartedVariable, true);
 	self->SetNetworkVar<std::string>(StartWaveMessageVariable, "Start!");
+}
+
+void BaseSurvivalServer::SpawnBots() {
+	RemoveBots();
+	state.hasBots = false;
+
+	const auto playerCount = static_cast<uint32_t>(state.players.size());
+	if (playerCount >= g_maxTeamSize) return;
+
+	const auto botCount = std::min(Game::config->GetValue<uint32_t>("survival_bots"), g_maxTeamSize - playerCount);
+	if (botCount == 0) return;
+
+	std::vector<LOT> lots;
+	for (const auto& lotString : GeneralUtils::SplitString(Game::config->GetValue("survival_bot_lots"), ',')) {
+		const auto lot = GeneralUtils::TryParse<LOT>(lotString);
+		if (lot) lots.push_back(*lot);
+	}
+
+	std::vector<const Entity*> owners;
+	for (const auto& playerID : state.players) {
+		const auto* const player = Game::entityManager->GetEntity(playerID);
+		if (player) owners.push_back(player);
+	}
+
+	if (lots.empty() || owners.empty()) {
+		LOG("Not adding bots, there are %zu usable LOTs in survival_bot_lots and %zu players", lots.size(), owners.size());
+		return;
+	}
+
+	for (uint32_t i = 0; i < botCount; i++) {
+		const auto& owner = *owners[i % owners.size()];
+
+		// Bots start where the missing players would have
+		const auto spawnPoints = Game::entityManager->GetEntitiesInGroup("P" + std::to_string(playerCount + i + 1) + "_Spawn");
+		const auto position = spawnPoints.empty() ? owner.GetPosition() : spawnPoints.front()->GetPosition();
+
+		if (CombatBot::Spawn(owner, lots[i % lots.size()], position)) state.hasBots = true;
+	}
+}
+
+void BaseSurvivalServer::RemoveBots() const {
+	for (const auto& playerID : state.players) CombatBot::RemoveAll(playerID);
 }
 
 bool BaseSurvivalServer::CheckAllPlayersDead() {
@@ -345,6 +396,7 @@ void BaseSurvivalServer::GameOver(Entity* self) {
 		return;
 
 	ActivityTimerStopAllTimers(self);
+	RemoveBots();
 
 	// Reset all the spawners
 	SpawnerReset(spawnerNetworks.baseNetworks);
@@ -358,7 +410,12 @@ void BaseSurvivalServer::GameOver(Entity* self) {
 
 		const auto score = GetActivityValue(self, playerID, 0);
 		const auto time = GetActivityValue(self, playerID, 1);
-		SaveScore(self, playerID, score, time);
+		if (state.hasBots) {
+			// Scores reached with the help of bots don't compete with others, so only show the leaderboard
+			GameMessages::SendNotifyClientObject(self->GetObjectID(), u"ToggleLeaderBoard", GetGameID(self), 0, playerID, "", player->GetSystemAddress());
+		} else {
+			SaveScore(self, playerID, score, time);
+		}
 
 		GameMessages::SendNotifyClientZoneObject(self->GetObjectID(), u"Update_ScoreBoard", time, 0,
 			playerID, std::to_string(score), UNASSIGNED_SYSTEM_ADDRESS);
@@ -367,8 +424,11 @@ void BaseSurvivalServer::GameOver(Entity* self) {
 		// Update all mission progression
 		auto* missionComponent = player->GetComponent<MissionComponent>();
 		if (missionComponent != nullptr) {
-			missionComponent->Progress(eMissionTaskType::PERFORM_ACTIVITY, time, self->GetObjectID(),
-				self->GetVar<std::string>(MissionTypeVariable));
+			// These are for surviving either alone or with other players, and with bots it's neither
+			if (!state.hasBots) {
+				missionComponent->Progress(eMissionTaskType::PERFORM_ACTIVITY, time, self->GetObjectID(),
+					self->GetVar<std::string>(MissionTypeVariable));
+			}
 
 			for (const auto& survivalMission : missionsToUpdate) {
 				auto* mission = missionComponent->GetMission(survivalMission.first);

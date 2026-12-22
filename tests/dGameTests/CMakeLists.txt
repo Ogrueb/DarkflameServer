@@ -30,5 +30,10 @@ endif()
 target_link_libraries(dGameTests ${COMMON_LIBRARIES} GTest::gtest_main
 	dGame dScripts dPhysics Detour Recast tinyxml2 dWorldServer dZoneManager dChatFilter dNavigation)
 
+# For the tests of zone scripts
+target_include_directories(dGameTests PRIVATE
+	"${PROJECT_SOURCE_DIR}/dScripts"
+	"${PROJECT_SOURCE_DIR}/dScripts/zone/AG")
+
 # Discover the tests
 gtest_discover_tests(dGameTests)
