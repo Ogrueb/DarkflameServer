@@ -145,6 +145,11 @@ public:
 	void OnTether();
 
 	/**
+	 * Moves away from a target that is too close to attack
+	 */
+	void BackAway(const NiPoint3& currentPos, const NiPoint3& targetPos);
+
+	/**
 	 * Gets whether or not the entity is currently stunned
 	 * @return whether the entity is currently stunned
 	 */
@@ -204,6 +209,12 @@ public:
 	 * @param value the collision group to set, see eCollisionGroup
 	 */
 	void SetCollisionGroup(uint8_t value);
+
+	/**
+	 * Makes the entity keep its distance from its target, for entities that can't hit anything close to them.
+	 * @param value the closest distance the entity can attack from, 0 to let it get as close as it wants
+	 */
+	void SetMinAttackRange(float value);
 
 	/**
 	 * Makes the entity look at a certain point in space
@@ -322,6 +333,11 @@ private:
 	 * How close this entity needs to be to an enemy to allow attacks
 	 */
 	float m_AttackRadius = 5.0f;
+
+	/**
+	 * How far this entity needs to stay away from an enemy to allow attacks
+	 */
+	float m_MinAttackRange{};
 
 	/**
 	 * Timer before we start attacking others

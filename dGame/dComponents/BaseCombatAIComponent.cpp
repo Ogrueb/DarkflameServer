@@ -669,6 +669,24 @@ void BaseCombatAIComponent::Wander() {
 	m_Timer += (m_MovementAI->GetParent()->GetPosition().x - destination.x) / m_TetherSpeed;
 }
 
+void BaseCombatAIComponent::SetMinAttackRange(const float value) {
+	constexpr float defaultAttackRadius = 5.0f;
+	constexpr float margin = 3.0f; // Leaves some room for the target to move
+	m_MinAttackRange = value;
+	m_AttackRadius = value > 0.0f ? std::max(defaultAttackRadius, value + margin) : defaultAttackRadius;
+}
+
+void BaseCombatAIComponent::BackAway(const NiPoint3& currentPos, const NiPoint3& targetPos) {
+	const auto offset = currentPos - targetPos;
+	const auto distance = offset.Length();
+	const auto direction = distance > 0.1f ? offset / distance : QuatUtils::Forward(m_Parent->GetRotation());
+
+	// The entity is already within its attack radius, so that can't be what stops it
+	m_MovementAI->SetHaltDistance(0.0f);
+	m_MovementAI->SetMaxSpeed(m_PursuitSpeed);
+	m_MovementAI->SetDestination(targetPos + direction * m_AttackRadius);
+}
+
 void BaseCombatAIComponent::OnAggro() {
 	if (m_Target == LWOOBJID_EMPTY) return;
 
@@ -684,7 +702,9 @@ void BaseCombatAIComponent::OnAggro() {
 	NiPoint3 currentPos = m_MovementAI->GetParent()->GetPosition();
 
 	// If the player's position is within range, attack
-	if (Vector3::DistanceSquared(currentPos, targetPos) <= m_AttackRadius * m_AttackRadius) {
+	if (Vector3::DistanceSquared(currentPos, targetPos) < m_MinAttackRange * m_MinAttackRange) {
+		BackAway(currentPos, targetPos);
+	} else if (Vector3::DistanceSquared(currentPos, targetPos) <= m_AttackRadius * m_AttackRadius) {
 		m_MovementAI->Stop();
 	} else if (Vector3::DistanceSquared(m_StartPosition, targetPos) > m_HardTetherRadius * m_HardTetherRadius) //Return to spawn if we're too far
 	{
@@ -717,7 +737,9 @@ void BaseCombatAIComponent::OnTether() {
 	NiPoint3 targetPos = target->GetPosition();
 	NiPoint3 currentPos = m_MovementAI->ApproximateLocation();
 
-	if (Vector3::DistanceSquared(currentPos, targetPos) <= m_AttackRadius * m_AttackRadius) {
+	if (Vector3::DistanceSquared(currentPos, targetPos) < m_MinAttackRange * m_MinAttackRange) {
+		BackAway(currentPos, targetPos);
+	} else if (Vector3::DistanceSquared(currentPos, targetPos) <= m_AttackRadius * m_AttackRadius) {
 		m_MovementAI->Stop();
 	} else if (Vector3::DistanceSquared(m_StartPosition, targetPos) > m_HardTetherRadius * m_HardTetherRadius) //Return to spawn if we're too far
 	{

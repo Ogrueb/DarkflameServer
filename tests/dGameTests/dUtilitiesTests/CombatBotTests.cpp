@@ -30,6 +30,7 @@ namespace {
 	constexpr LOT g_immobileLot = 101; // Has combat AI but can't move
 	constexpr LOT g_survivalLot = 102;
 	constexpr LOT g_playerLot = 103; // Can die, unlike the owner
+	constexpr LOT g_rangedLot = 104; // Can't hit anything closer than 7 units
 	constexpr int32_t g_survivalActivity = 9102;
 
 	// Environment variables override the config
@@ -89,6 +90,7 @@ protected:
 			INSERT INTO ComponentsRegistry VALUES (100, 1, 1), (100, 7, 1), (100, 9, 1), (100, 60, 1);
 			INSERT INTO ComponentsRegistry VALUES (101, 1, 1), (101, 7, 1), (101, 9, 1), (101, 60, 2);
 			INSERT INTO ComponentsRegistry VALUES (102, 39, 9102), (103, 1, 1), (103, 7, 2);
+			INSERT INTO ComponentsRegistry VALUES (104, 1, 1), (104, 7, 1), (104, 9, 1), (104, 60, 1);
 			CREATE TABLE BaseCombatAIComponent (id INT, aggroRadius REAL, tetherSpeed REAL, pursuitSpeed REAL, softTetherRadius REAL, hardTetherRadius REAL, minRoundLength REAL, maxRoundLength REAL, combatRoundLength REAL);
 			INSERT INTO BaseCombatAIComponent VALUES (1, 25, 4, 2, 25, 100, 1, 1, 1), (2, 25, 0, 0, 25, 100, 1, 1, 1);
 			CREATE TABLE Factions (faction INT, enemyList TEXT);
@@ -100,13 +102,14 @@ protected:
 			CREATE TABLE PhysicsComponent (id INT, static REAL, physics_asset TEXT, speed REAL, playerHeight REAL, playerRadius REAL, pcShapeType INT, collisionGroup INT);
 			INSERT INTO PhysicsComponent VALUES (1, 0, '', 10, 4, 1, 0, 12);
 			CREATE TABLE ObjectSkills (objectTemplate INT, skillID INT, castOnType INT, AICombatWeight INT);
-			INSERT INTO ObjectSkills VALUES (100, 1, 0, 1), (101, 1, 0, 1);
+			INSERT INTO ObjectSkills VALUES (100, 1, 0, 1), (101, 1, 0, 1), (104, 2, 0, 1);
 			CREATE TABLE SkillBehavior (skillID INT, behaviorID INT, imaginationcost INT, cooldowngroup INT, cooldown REAL);
-			INSERT INTO SkillBehavior VALUES (1, 10, 0, 0, 1);
+			INSERT INTO SkillBehavior VALUES (1, 10, 0, 0, 1), (2, 12, 0, 0, 1);
 			CREATE TABLE BehaviorTemplate (behaviorID INT, templateID INT, effectID INT, effectHandle TEXT);
-			INSERT INTO BehaviorTemplate VALUES (10, 2, 0, ''), (11, 1, 0, '');
+			INSERT INTO BehaviorTemplate VALUES (10, 2, 0, ''), (11, 1, 0, ''), (12, 52, 0, ''), (13, 2, 0, '');
 			CREATE TABLE BehaviorParameter (behaviorID INT, parameterID TEXT, value REAL);
 			INSERT INTO BehaviorParameter VALUES (10, 'max range', 8), (10, 'angle', 180), (10, 'target_enemy', 1), (10, 'action', 11), (11, 'min damage', 5), (11, 'max damage', 5);
+			INSERT INTO BehaviorParameter VALUES (12, 'max range', 40), (12, 'behavior 1', 13), (13, 'min range', 7), (13, 'max range', 40), (13, 'angle', 180), (13, 'target_enemy', 1), (13, 'action', 11);
 		)");
 
 		// The storage of these tables outlives a test, so only fill it once
@@ -133,8 +136,8 @@ protected:
 		return entity;
 	}
 
-	Entity* SpawnBot(const NiPoint3& position) {
-		auto* const bot = CombatBot::Spawn(*owner, g_enemyLot, position);
+	Entity* SpawnBot(const NiPoint3& position, const LOT lot = g_enemyLot) {
+		auto* const bot = CombatBot::Spawn(*owner, lot, position);
 		if (bot) bot->SetIsGhostingCandidate(false);
 		return bot;
 	}
@@ -313,6 +316,16 @@ TEST_F(CombatBotTest, BotFollowsOwner) {
 	owner->SetPosition(NiPoint3(1000.0f, 0.0f, 1000.0f));
 	Run(1.0f);
 	EXPECT_LT(NiPoint3::Distance(bot->GetPosition(), owner->GetPosition()), 25.0f);
+}
+
+TEST_F(CombatBotTest, RangedBotBacksAwayToAttack) {
+	auto* const enemy = CreateDummy(CreateEntity(g_enemyLot, NiPoint3(8.0f, 0.0f, 0.0f)));
+	auto* const bot = SpawnBot(NiPoint3(5.0f, 0.0f, 0.0f), g_rangedLot);
+	ASSERT_NE(bot, nullptr);
+
+	Run(10.0f);
+	EXPECT_GE(NiPoint3::Distance(bot->GetPosition(), enemy->GetPosition()), 7.0f);
+	EXPECT_LT(enemy->GetComponent<DestroyableComponent>()->GetHealth(), 1000);
 }
 
 TEST_F(CombatBotTest, BotLeavesWithOwner) {

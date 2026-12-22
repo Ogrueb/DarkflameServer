@@ -1,11 +1,16 @@
 #include "CombatBot.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "BaseCombatAIComponent.h"
+#include "CDBehaviorParameterTable.h"
 #include "CDClientManager.h"
 #include "CDComponentsRegistryTable.h"
+#include "CDObjectSkillsTable.h"
+#include "CDSkillBehaviorTable.h"
 #include "DestroyableComponent.h"
 #include "dpCollisionGroups.h"
 #include "eKillType.h"
@@ -35,6 +40,23 @@ namespace {
 			if (bot && !bot->GetIsDead() && bot->GetVar<LWOOBJID>(g_ownerVariable) == ownerID) bots.push_back(bot);
 		}
 		return bots;
+	}
+
+	/**
+	 * Finds the closest distance any of the skills of a template can hit from. Skills of NPCs start with
+	 * a range check, followed by an arc that has a range of its own.
+	 */
+	float GetMinAttackRange(const LOT lot) {
+		auto* const skillBehaviorTable = CDClientManager::GetTable<CDSkillBehaviorTable>();
+		auto* const parameterTable = CDClientManager::GetTable<CDBehaviorParameterTable>();
+		std::optional<float> minRange;
+		for (const auto& objectSkill : CDClientManager::GetTable<CDObjectSkillsTable>()->Get(lot)) {
+			const auto behaviorID = skillBehaviorTable->GetSkillByID(objectSkill.skillID).behaviorID;
+			const auto arcID = static_cast<uint32_t>(parameterTable->GetValue(behaviorID, "behavior 1"));
+			const auto range = std::max(parameterTable->GetValue(behaviorID, "min range"), parameterTable->GetValue(arcID, "min range"));
+			minRange = std::min(minRange.value_or(range), range);
+		}
+		return minRange.value_or(0.0f);
 	}
 
 	/**
@@ -172,6 +194,7 @@ Entity* CombatBot::Spawn(const Entity& owner, const LOT lot, const NiPoint3& pos
 
 	// Entities in the same collision group don't detect each other, so being in the player faction alone isn't enough to fight enemies.
 	destroyable->SetFaction(g_playerFaction);
+	combatAI->SetMinAttackRange(GetMinAttackRange(lot));
 	combatAI->SetCollisionGroup(COLLISION_GROUP_DYNAMIC | COLLISION_GROUP_FRIENDLY);
 
 	// Enemies also hold on to targets until their entity is gone, so make them move on when the bot dies.
