@@ -9,6 +9,9 @@ class ChainBehavior final : public Behavior
 public:
 	std::vector<Behavior*> m_behaviors;
 
+	// How long after a step the next one can follow
+	float m_ChainDelay{};
+
 	/*
 	 * Inherited
 	 */

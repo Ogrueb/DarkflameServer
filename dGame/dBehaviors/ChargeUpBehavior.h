@@ -12,7 +12,12 @@ public:
 
 	void Sync(BehaviorContext* context, RakNet::BitStream& bitStream, BehaviorBranchContext branch) override;
 
+	void SyncCalculation(BehaviorContext* context, RakNet::BitStream& bitStream, BehaviorBranchContext branch) override;
+
 	void Load() override;
+
+	// How long entities controlled by the server charge up, which is short enough to always be a normal attack
+	static constexpr float CalculatedChargeTime = 0.1f;
 private:
 	Behavior* m_action;
 	float m_MaxDuration;

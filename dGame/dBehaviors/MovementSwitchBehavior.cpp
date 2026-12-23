@@ -44,6 +44,13 @@ void MovementSwitchBehavior::Handle(BehaviorContext* context, RakNet::BitStream&
 	}
 }
 
+void MovementSwitchBehavior::Calculate(BehaviorContext* context, RakNet::BitStream& bitStream, const BehaviorBranchContext branch) {
+	// Entities controlled by the server don't jump
+	constexpr uint32_t groundMovement = 1;
+	bitStream.Write(groundMovement);
+	this->m_groundAction->Calculate(context, bitStream, branch);
+}
+
 Behavior* MovementSwitchBehavior::LoadMovementType(std::string movementType) {
 	float actionValue = GetFloat(movementType, -1.0f);
 	auto loadedBehavior = GetAction(actionValue != -1.0f ? actionValue : 0.0f);

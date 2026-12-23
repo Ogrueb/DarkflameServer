@@ -1,9 +1,11 @@
 #include "SwitchMultipleBehavior.h"
 
+#include <algorithm>
 #include <sstream>
 
 #include "BehaviorBranchContext.h"
 #include "CDActivitiesTable.h"
+#include "ChargeUpBehavior.h"
 #include "Game.h"
 #include "Logger.h"
 #include "EntityManager.h"
@@ -38,7 +40,18 @@ void SwitchMultipleBehavior::Handle(BehaviorContext* context, RakNet::BitStream&
 }
 
 void SwitchMultipleBehavior::Calculate(BehaviorContext* context, RakNet::BitStream& bitStream, BehaviorBranchContext branch) {
-	// TODO
+	if (m_behaviors.empty()) {
+		LOG("No behaviors were loaded for %i, aborting call.", m_behaviorId);
+		return;
+	}
+
+	// The value is how long the skill was charged for
+	constexpr float value = ChargeUpBehavior::CalculatedChargeTime;
+	bitStream.Write(value);
+
+	const auto chosen = std::ranges::find_if(m_behaviors, [](const auto& entry) { return value <= entry.first; });
+	auto* const behavior = chosen != m_behaviors.end() ? chosen->second : m_behaviors.back().second;
+	behavior->Calculate(context, bitStream, branch);
 }
 
 void SwitchMultipleBehavior::Load() {

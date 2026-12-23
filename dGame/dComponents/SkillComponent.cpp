@@ -141,7 +141,16 @@ void SkillComponent::RegisterPlayerProjectile(const LWOOBJID projectileId, Behav
 	this->m_managedProjectiles.push_back(entry);
 }
 
+uint32_t SkillComponent::AdvanceChain(const uint32_t behaviorId, const uint32_t stepCount, const float delay) {
+	const bool continues = m_Chain.behaviorId == behaviorId && m_Chain.timeLeft > 0.0f && m_Chain.nextStep < stepCount;
+	const auto step = continues ? m_Chain.nextStep : 0;
+	m_Chain = { .behaviorId = behaviorId, .nextStep = step + 1, .timeLeft = delay };
+	return step;
+}
+
 void SkillComponent::Update(const float deltaTime) {
+	if (m_Chain.timeLeft > 0.0f) m_Chain.timeLeft -= deltaTime;
+
 	if (!m_Parent->HasComponent(eReplicaComponentType::BASE_COMBAT_AI) && m_Parent->GetLOT() != 1) {
 		CalculateUpdate(deltaTime);
 	}

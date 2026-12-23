@@ -186,7 +186,28 @@ public:
 	 */
 	uint32_t GetUniqueSkillId();
 
+	/**
+	 * Moves on to the next step of a combo that is calculated by the server. Starts over after the last step, or when the
+	 * previous step was too long ago.
+	 * @param behaviorId the behavior ID of the chain
+	 * @param stepCount the number of steps in the chain, at least 1
+	 * @param delay the time in seconds in which the step after this one has to follow
+	 * @return the index of the step to calculate
+	 */
+	uint32_t AdvanceChain(uint32_t behaviorId, uint32_t stepCount, float delay);
+
 private:
+	struct ChainState {
+		uint32_t behaviorId{};
+		uint32_t nextStep{};
+		float timeLeft{};
+	};
+
+	/**
+	 * The combo the server is calculating for this entity
+	 */
+	ChainState m_Chain{};
+
 	/**
 	 * All of the active skills mapped by their unique ID.
 	 */

@@ -16,6 +16,18 @@ void ChargeUpBehavior::Handle(BehaviorContext* context, RakNet::BitStream& bitSt
 }
 
 void ChargeUpBehavior::Calculate(BehaviorContext* context, RakNet::BitStream& bitStream, BehaviorBranchContext branch) {
+	const auto handle = context->GetUniqueSkillId();
+
+	bitStream.Write(handle);
+
+	context->SyncCalculation(handle, CalculatedChargeTime, this, branch);
+}
+
+void ChargeUpBehavior::SyncCalculation(BehaviorContext* context, RakNet::BitStream& bitStream, const BehaviorBranchContext branch) {
+	// Letting go stops what would have happened if the charge was held for longer, such as raising a shield
+	context->Interrupt();
+
+	this->m_action->Calculate(context, bitStream, branch);
 }
 
 void ChargeUpBehavior::Sync(BehaviorContext* context, RakNet::BitStream& bitStream, const BehaviorBranchContext branch) {
