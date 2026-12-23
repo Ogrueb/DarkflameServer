@@ -236,14 +236,28 @@ void BaseCombatAIComponent::Update(const float deltaTime) {
 }
 
 
+bool BaseCombatAIComponent::CanCast(const AiSkillEntry& entry) const {
+	if (entry.cooldown > 0.0f) return false;
+
+	if (entry.maxRange > 0.0f) {
+		const auto* const target = GetTargetEntity();
+		if (!target || NiPoint3::DistanceSquared(target->GetPosition(), m_Parent->GetPosition()) > entry.maxRange * entry.maxRange) return false;
+	}
+
+	if (entry.imaginationCost > 0) {
+		const auto* const destroyable = m_Parent->GetComponent<DestroyableComponent>();
+		if (!destroyable || destroyable->GetImagination() < entry.imaginationCost) return false;
+	}
+
+	return true;
+}
+
 void BaseCombatAIComponent::CalculateCombat(const float deltaTime) {
 	bool hasSkillToCast = false;
-	int32_t maxSkillWeights = 0;
 	for (auto& entry : m_SkillEntries) {
 		if (entry.cooldown > 0.0f) {
 			entry.cooldown -= deltaTime;
 		} else {
-			maxSkillWeights += entry.combatWeight;
 			hasSkillToCast = true;
 		}
 	}
@@ -332,12 +346,16 @@ void BaseCombatAIComponent::CalculateCombat(const float deltaTime) {
 		LookAt(target->GetPosition());
 	}
 
+	int32_t maxSkillWeights = 0;
+	for (const auto& entry : m_SkillEntries) {
+		if (CanCast(entry)) maxSkillWeights += entry.combatWeight;
+	}
+
 	// Roll to find which skill we'll try to cast
 	auto randomizedWeight = GeneralUtils::GenerateRandomNumber<int32_t>(0, maxSkillWeights);
 
 	for (auto& entry : m_SkillEntries) {
-		// Skill isn't cooled off yet
-		if (entry.cooldown > 0.0f) {
+		if (!CanCast(entry)) {
 			continue;
 		}
 
@@ -362,6 +380,11 @@ void BaseCombatAIComponent::CalculateCombat(const float deltaTime) {
 			m_SkillTime = result.skillTime;
 
 			entry.cooldown = entry.abilityCooldown + m_SkillTime;
+
+			if (entry.imaginationCost > 0) {
+				auto* const destroyable = m_Parent->GetComponent<DestroyableComponent>();
+				if (destroyable) destroyable->Imagine(-entry.imaginationCost);
+			}
 
 			break;
 		}

@@ -1,7 +1,9 @@
 #include "CombatBot.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -16,12 +18,17 @@
 #include "CDObjectSkillsTable.h"
 #include "CDPhysicsComponentTable.h"
 #include "CDSkillBehaviorTable.h"
+#include "Character.h"
+#include "ControllablePhysicsComponent.h"
 #include "DestroyableComponent.h"
 #include "dpWorld.h"
 #include "Entity.h"
 #include "eReplicaComponentType.h"
+#include "eReplicaPacketType.h"
 #include "GameDependencies.h"
+#include "InventoryComponent.h"
 #include "ScriptedActivityComponent.h"
+#include "User.h"
 #include "ZoneAgSurvival.h"
 
 namespace {
@@ -43,8 +50,19 @@ namespace {
 #endif
 	}
 
+	// Player bots have IDs from the database
+	class UniqueIdDatabase : public TestSQLDatabase {
+	public:
+		Range GetPersistentIdRange() override {
+			static uint64_t nextID = 1;
+			const auto minID = nextID;
+			nextID += 100;
+			return { .minID = minID, .maxID = nextID - 1 };
+		}
+	};
+
 	// Remembers the scores that are saved. The scores outlive the database, which the fixture hands over.
-	class ScoreDatabase final : public TestSQLDatabase {
+	class ScoreDatabase final : public UniqueIdDatabase {
 	public:
 		explicit ScoreDatabase(std::map<LWOOBJID, ILeaderboard::Score>& scores) : m_Scores(scores) {}
 
@@ -64,6 +82,7 @@ protected:
 
 	void SetUp() override {
 		SetUpDependencies();
+		Database::_setDatabase(new UniqueIdDatabase());
 		CreateClientDatabase();
 		dpWorld::Initialize(1, false);
 
@@ -112,6 +131,22 @@ protected:
 			CREATE TABLE BehaviorParameter (behaviorID INT, parameterID TEXT, value REAL);
 			INSERT INTO BehaviorParameter VALUES (10, 'max range', 8), (10, 'angle', 180), (10, 'target_enemy', 1), (10, 'action', 11), (11, 'min damage', 5), (11, 'max damage', 5);
 			INSERT INTO BehaviorParameter VALUES (12, 'max range', 40), (12, 'behavior 1', 13), (13, 'min range', 7), (13, 'max range', 40), (13, 'angle', 180), (13, 'target_enemy', 1), (13, 'action', 11);
+			INSERT INTO ComponentsRegistry VALUES (1, 1, 1), (1, 2, 0), (1, 4, 0), (1, 7, 3), (1, 9, 1), (1, 17, 0);
+			INSERT INTO DestructibleComponent VALUES (3, 1, '1', 4, 0, -1, -1, 1, 0, 0, 0, 1, 0, 1);
+			CREATE TABLE RenderComponent (id INT, animationGroupIDs TEXT);
+			CREATE TABLE Missions (id INT, isMission INT, reward_maxhealth INT, reward_maximagination INT, reward_maxinventory INT);
+			CREATE TABLE ItemComponent (id INT, equipLocation TEXT, itemInfo INT, baseValue INT, isKitPiece INT, rarity INT, itemType INT, inLootTable INT, inVendor INT, isUnique INT, isBOP INT, isBOE INT, reqFlagID INT, reqSpecialtyID INT, reqSpecRank INT, reqAchievementID INT, stackSize INT, color1 INT, decal INT, offsetGroupID INT, buildTypes INT, reqPrecondition TEXT, animationFlag INT, equipEffects INT, readyForQA INT, itemRating INT, isTwoHanded INT, minNumRequired INT, delResIndex INT, currencyLOT INT, altCurrencyCost INT, subItems TEXT, audioEventUse TEXT, noEquipAnimation INT, commendationLOT INT, commendationCost INT, audioEquipMetaEventSet TEXT, currencyCosts TEXT, ingredientInfo TEXT, locStatus INT, forgeType INT, SellMultiplier REAL);
+			INSERT INTO ComponentsRegistry VALUES (7392, 11, 1), (7403, 11, 2), (7515, 11, 1), (7544, 11, 2);
+			INSERT INTO ItemComponent (id, equipLocation, subItems, reqPrecondition, currencyCosts) VALUES (1, 'special_r', '', '', ''), (2, 'special_l', '', '', '');
+			INSERT INTO ObjectSkills VALUES (7392, 3, 0, 0), (7515, 3, 0, 0), (7544, 4, 0, 0), (7515, 5, 1, 0);
+			INSERT INTO SkillBehavior VALUES (3, 20, 0, 0, 0), (4, 28, 5, 0, 8), (5, 30, 0, 0, 0);
+			INSERT INTO BehaviorTemplate VALUES (20, 6, 0, ''), (21, 38, 0, ''), (22, 43, 0, ''), (23, 2, 0, ''), (24, 44, 0, ''), (25, 2, 0, ''), (26, 2, 0, ''), (27, 1, 0, ''), (28, 2, 0, ''), (29, 1, 0, ''), (30, 30, 0, ''), (31, 1, 0, '');
+			INSERT INTO BehaviorParameter VALUES (20, 'ground_action', 21), (21, 'behavior 1', 22), (21, 'behavior 2', 23), (21, 'chain_delay', 1), (22, 'action', 24), (22, 'max_duration', 10);
+			INSERT INTO BehaviorParameter VALUES (24, 'behavior 1', 25), (24, 'value 1', 0.5), (24, 'behavior 2', 26), (24, 'value 2', 10);
+			INSERT INTO BehaviorParameter VALUES (25, 'max range', 30), (25, 'angle', 180), (25, 'target_enemy', 1), (25, 'use_picked_target', 1), (25, 'action', 27), (27, 'min damage', 1), (27, 'max damage', 1);
+			INSERT INTO BehaviorParameter VALUES (23, 'max range', 30), (23, 'angle', 180), (23, 'target_enemy', 1), (23, 'action', 31), (31, 'min damage', 2), (31, 'max damage', 2);
+			INSERT INTO BehaviorParameter VALUES (26, 'max range', 30), (26, 'angle', 180), (26, 'target_enemy', 1), (26, 'action', 29), (28, 'max range', 30), (28, 'angle', 180), (28, 'target_enemy', 1), (28, 'action', 29), (29, 'min damage', 100), (29, 'max damage', 100);
+			INSERT INTO BehaviorParameter VALUES (30, 'armor', 3);
 		)");
 
 		// The storage of these tables outlives a test, so only fill it once
@@ -142,6 +177,26 @@ protected:
 		auto* const bot = CombatBot::Spawn(*owner, lot, position);
 		if (bot) bot->SetIsGhostingCandidate(false);
 		return bot;
+	}
+
+	Entity* SpawnPlayerBot(const std::string_view kit, const NiPoint3& position) {
+		auto* const bot = CombatBot::SpawnPlayer(*owner, kit, position);
+		if (bot) bot->SetIsGhostingCandidate(false);
+		return bot;
+	}
+
+	// An enemy that doesn't fight back, and the damage of each hit it takes
+	static Entity* CreateTarget(const NiPoint3& position, std::vector<int32_t>& damage) {
+		auto* const dummy = CreateEntity(g_enemyLot, position);
+		dummy->GetComponent<BaseCombatAIComponent>()->SetDisabled(true);
+		auto* const destroyable = dummy->GetComponent<DestroyableComponent>();
+		destroyable->SetMaxHealth(1000.0f);
+		destroyable->SetHealth(1000);
+		destroyable->AddOnHitCallback([destroyable, &damage, health = 1000](Entity*) mutable {
+			damage.push_back(health - destroyable->GetHealth());
+			health = destroyable->GetHealth();
+		});
+		return dummy;
 	}
 
 	static void Run(const float seconds) {
@@ -371,6 +426,98 @@ TEST_F(CombatBotTest, UnsuitableTemplatesAreRefused) {
 	EXPECT_EQ(CombatBot::GetBotCount(owner->GetObjectID()), 0);
 }
 
+// Clients can't know that a bot isn't a player as long as it is sent in the same way
+TEST_F(CombatBotTest, PlayerBotLooksLikePlayer) {
+	auto* const bot = SpawnPlayerBot("ranger", NiPoint3(5.0f, 0.0f, 0.0f));
+	ASSERT_NE(bot, nullptr);
+
+	// A new player with the appearance and stats of the bot
+	User user(UNASSIGNED_SYSTEM_ADDRESS, "", u"");
+	Character character(bot->GetObjectID(), &user);
+	character._setXmlData(R"(<obj v="1"><mf hc="6" hs="2" t="1" l="1" es="2" ess="2" ms="2"/><char acct="0" cc="0" gm="0" ls="0"/>)"
+		R"(<dest hm="4" hc="4" im="6" ic="6" am="3" ac="3" d="0"/><inv><bag/><items/><grps/></inv><lvl l="1" sb="500" cv="1"/><flag/></obj>)");
+	EntityInfo info{};
+	info.lot = 1;
+	info.pos = bot->GetPosition();
+	info.rot = bot->GetRotation();
+	Entity player(bot->GetObjectID(), info);
+	player.SetCharacter(&character);
+	character.SetEntity(&player);
+	character._doQuickXMLDataParse();
+	player.Initialize();
+	auto* const physics = player.GetComponent<ControllablePhysicsComponent>();
+	physics->SetPosition(bot->GetPosition());
+	physics->SetRotation(bot->GetRotation());
+	auto* const inventory = player.GetComponent<InventoryComponent>();
+	for (const auto& [location, item] : bot->GetComponent<InventoryComponent>()->GetEquippedItems()) inventory->UpdateSlot(location, item);
+
+	for (const auto packetType : { eReplicaPacketType::CONSTRUCTION, eReplicaPacketType::SERIALIZATION }) {
+		RakNet::BitStream botStream;
+		RakNet::BitStream playerStream;
+		bot->WriteComponents(botStream, packetType);
+		player.WriteComponents(playerStream, packetType);
+
+		// The first update after creating them depends on what was changed on them
+		if (packetType == eReplicaPacketType::SERIALIZATION) {
+			botStream.Reset();
+			playerStream.Reset();
+			bot->WriteComponents(botStream, packetType);
+			player.WriteComponents(playerStream, packetType);
+		}
+
+		ASSERT_EQ(botStream.GetNumberOfBitsUsed(), playerStream.GetNumberOfBitsUsed());
+		EXPECT_EQ(std::vector<unsigned char>(botStream.GetData(), botStream.GetData() + botStream.GetNumberOfBytesUsed()),
+			std::vector<unsigned char>(playerStream.GetData(), playerStream.GetData() + playerStream.GetNumberOfBytesUsed()));
+	}
+
+	player.SetCharacter(nullptr);
+	character.SetEntity(nullptr);
+}
+
+TEST_F(CombatBotTest, PlayerBotIsNoPlayerToTheServer) {
+	auto* const bot = SpawnPlayerBot("knight", NiPoint3(5.0f, 0.0f, 0.0f));
+	ASSERT_NE(bot, nullptr);
+	EXPECT_EQ(bot->GetLOT(), 1);
+	EXPECT_FALSE(bot->IsPlayer());
+	EXPECT_EQ(bot->GetCharacter(), nullptr);
+	EXPECT_EQ(bot->GetOwner(), owner);
+
+	// Players can't be smashed until their client is ready, which never happens for bots
+	EXPECT_EQ(CombatBot::RemoveAll(owner->GetObjectID()), 1);
+	EXPECT_EQ(CombatBot::GetBotCount(owner->GetObjectID()), 0);
+
+	EXPECT_EQ(SpawnPlayerBot("pirate", NiPoint3Constant::ZERO), nullptr);
+}
+
+TEST_F(CombatBotTest, PlayerBotUsesCombo) {
+	std::vector<int32_t> damage;
+	CreateTarget(NiPoint3(9.0f, 0.0f, 0.0f), damage);
+	ASSERT_NE(SpawnPlayerBot("knight", NiPoint3(5.0f, 0.0f, 0.0f)), nullptr);
+
+	Run(8.0f);
+
+	// The attacks of the combo do 1 and 2 damage, and a charged one 100
+	ASSERT_GE(damage.size(), 4);
+	for (size_t i = 0; i < damage.size(); i++) EXPECT_EQ(damage[i], i % 2 == 0 ? 1 : 2);
+}
+
+TEST_F(CombatBotTest, PlayerBotPaysForSpecial) {
+	std::vector<int32_t> damage;
+	CreateTarget(NiPoint3(12.0f, 0.0f, 0.0f), damage);
+	auto* const bot = SpawnPlayerBot("ranger", NiPoint3(5.0f, 0.0f, 0.0f));
+	ASSERT_NE(bot, nullptr);
+	const auto* const destroyable = bot->GetComponent<DestroyableComponent>();
+	EXPECT_EQ(destroyable->GetImagination(), 6);
+	EXPECT_EQ(destroyable->GetArmor(), 3); // From an item
+
+	Run(60.0f);
+
+	// It costs 5 of the 6 imagination, and the bot gets 1 every 3 seconds
+	const auto specials = std::ranges::count(damage, 100);
+	EXPECT_GE(specials, 2);
+	EXPECT_LE(specials, 5);
+}
+
 // Plays Avant Gardens Survival without its map, so there are no enemies or spawn points
 class SurvivalBotTest : public CombatBotTest {
 protected:
@@ -520,4 +667,14 @@ TEST_F(SurvivalBotTest, ReplayGetsNewBots) {
 	EXPECT_EQ(CountBots(), 0);
 	Kill(players[0]);
 	EXPECT_EQ(scores.size(), 1);
+}
+
+TEST_F(SurvivalBotTest, PlayerBotsCanBeMixedWithOthers) {
+	SetBots("3", "knight,100,pirate");
+	Load(1);
+	StartGame();
+	EXPECT_EQ(CountBots(), 3);
+
+	const auto bots = Game::entityManager->GetEntitiesByLOT(1);
+	EXPECT_EQ(bots.size(), 2);
 }

@@ -7,6 +7,7 @@
 #include "Character.h"
 #include "ChatPackets.h"
 #include "CombatBot.h"
+#include "PlayerBot.h"
 #include "dConfig.h"
 #include "dNavMesh.h"
 #include "dpWorld.h"
@@ -792,9 +793,10 @@ namespace DEVGMCommands {
 			return;
 		}
 
+		const bool isPlayerBot = PlayerBot::IsKit(splitArgs[0]);
 		const auto lot = GeneralUtils::TryParse<LOT>(splitArgs[0]);
-		if (!lot || *lot <= 0) {
-			ChatPackets::SendSystemMessage(sysAddr, u"Invalid lot.");
+		if (!isPlayerBot && (!lot || *lot <= 0)) {
+			ChatPackets::SendSystemMessage(sysAddr, u"Invalid lot or kit. The kits are: " + GeneralUtils::ASCIIToUTF16(PlayerBot::GetKitNames()));
 			return;
 		}
 
@@ -813,7 +815,7 @@ namespace DEVGMCommands {
 			const float angle = 2.0f * PI * i / CombatBot::MaxBotsPerOwner;
 			const auto position = entity->GetPosition() + NiPoint3(std::cos(angle) * 4.0f, 0.0f, std::sin(angle) * 4.0f);
 
-			auto* const bot = CombatBot::Spawn(*entity, *lot, position);
+			auto* const bot = isPlayerBot ? CombatBot::SpawnPlayer(*entity, splitArgs[0], position) : CombatBot::Spawn(*entity, *lot, position);
 			if (!bot) {
 				ChatPackets::SendSystemMessage(sysAddr, u"Failed to spawn combat bot. You may have too many already, or the object can't fight or move.");
 				return;

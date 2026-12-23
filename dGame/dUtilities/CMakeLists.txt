@@ -5,6 +5,7 @@ set(DGAME_DUTILITIES_SOURCES "BrickDatabase.cpp"
 	"Loot.cpp"
 	"Mail.cpp"
 	"ObjectIDManager.cpp"
+	"PlayerBot.cpp"
 	"Preconditions.cpp"
 	"SlashCommandHandler.cpp"
 	"VanityUtilities.cpp")

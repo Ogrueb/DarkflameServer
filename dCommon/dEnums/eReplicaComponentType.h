@@ -121,7 +121,8 @@ enum class eReplicaComponentType : uint32_t {
 	BUILD_BORDER,
 	UNKNOWN_115,
 	CULLING_PLANE,
-	DESTROYABLE = 1000 // Actually 7
+	DESTROYABLE = 1000, // Actually 7
+	PLAYER_BOT = 1001 // Only exists on the server, clients see a CHARACTER
 };
 
 #endif  //!__EREPLICACOMPONENTTYPE__H__

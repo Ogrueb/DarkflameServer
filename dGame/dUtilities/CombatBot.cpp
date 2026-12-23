@@ -20,6 +20,7 @@
 #include "Game.h"
 #include "Logger.h"
 #include "MovementAIComponent.h"
+#include "PlayerBot.h"
 #include "ScriptComponent.h"
 #include "SkillComponent.h"
 
@@ -160,6 +161,51 @@ namespace {
 			ScheduleUpdate(*bot, ownerID);
 		});
 	}
+
+	/**
+	 * Makes an entity that can fight and move the bot of a player
+	 */
+	void SetUpBot(Entity& bot, const LWOOBJID ownerID) {
+		const auto botID = bot.GetObjectID();
+		bot.SetVar<LWOOBJID>(g_ownerVariable, ownerID);
+		bot.SetOwnerOverride(ownerID);
+		bot.AddToGroup(g_botGroup);
+
+		// Entities in the same collision group don't detect each other, so being in the player faction alone isn't enough to fight enemies.
+		auto* const destroyable = bot.GetComponent<DestroyableComponent>();
+		auto* const combatAI = bot.GetComponent<BaseCombatAIComponent>();
+		if (destroyable) destroyable->SetFaction(g_playerFaction);
+		if (combatAI) combatAI->SetCollisionGroup(COLLISION_GROUP_DYNAMIC | COLLISION_GROUP_FRIENDLY);
+
+		// Enemies also hold on to targets until their entity is gone, so make them move on when the bot dies.
+		bot.AddDieCallback([botID]() {
+			for (auto* const entity : Game::entityManager->GetEntitiesByComponent(eReplicaComponentType::BASE_COMBAT_AI)) {
+				auto* const enemyAI = entity ? entity->GetComponent<BaseCombatAIComponent>() : nullptr;
+				if (!enemyAI || !enemyAI->IsEnemy(botID)) continue;
+
+				// Ignoring a threat drops the current target, even if that is someone else
+				const auto target = enemyAI->GetTarget();
+				enemyAI->IgnoreThreat(botID, g_deadTargetIgnoreTime);
+				if (target != botID) enemyAI->SetTarget(target);
+			}
+		});
+
+		Game::entityManager->ConstructEntity(&bot);
+		ScheduleUpdate(bot, ownerID);
+	}
+}
+
+Entity* CombatBot::SpawnPlayer(const Entity& owner, const std::string_view kitName, const NiPoint3& position) {
+	const auto ownerID = owner.GetObjectID();
+	if (GetBotCount(ownerID) >= MaxBotsPerOwner) return nullptr;
+
+	auto* const bot = PlayerBot::Create(kitName, position);
+	if (!bot) return nullptr;
+
+	SetUpBot(*bot, ownerID);
+
+	LOG("Spawned player bot %llu with kit %s for %llu", bot->GetObjectID(), std::string(kitName).c_str(), ownerID);
+	return bot;
 }
 
 Entity* CombatBot::Spawn(const Entity& owner, const LOT lot, const NiPoint3& position) {
@@ -178,7 +224,6 @@ Entity* CombatBot::Spawn(const Entity& owner, const LOT lot, const NiPoint3& pos
 	info.pos = position;
 	info.rot = owner.GetRotation();
 	info.spawnerID = ownerID;
-	info.settings.Insert<LWOOBJID>(g_ownerVariable, ownerID);
 
 	auto* const bot = Game::entityManager->CreateEntity(info);
 	if (!bot) return nullptr;
@@ -196,29 +241,8 @@ Entity* CombatBot::Spawn(const Entity& owner, const LOT lot, const NiPoint3& pos
 	auto* const script = bot->GetComponent<ScriptComponent>();
 	if (script) script->SetScript("");
 
-	bot->SetOwnerOverride(ownerID);
-	bot->AddToGroup(g_botGroup);
-
-	// Entities in the same collision group don't detect each other, so being in the player faction alone isn't enough to fight enemies.
-	destroyable->SetFaction(g_playerFaction);
 	combatAI->SetMinAttackRange(GetMinAttackRange(lot));
-	combatAI->SetCollisionGroup(COLLISION_GROUP_DYNAMIC | COLLISION_GROUP_FRIENDLY);
-
-	// Enemies also hold on to targets until their entity is gone, so make them move on when the bot dies.
-	bot->AddDieCallback([botID = bot->GetObjectID()]() {
-		for (auto* const entity : Game::entityManager->GetEntitiesByComponent(eReplicaComponentType::BASE_COMBAT_AI)) {
-			auto* const enemyAI = entity ? entity->GetComponent<BaseCombatAIComponent>() : nullptr;
-			if (!enemyAI || !enemyAI->IsEnemy(botID)) continue;
-
-			// Ignoring a threat drops the current target, even if that is someone else
-			const auto target = enemyAI->GetTarget();
-			enemyAI->IgnoreThreat(botID, g_deadTargetIgnoreTime);
-			if (target != botID) enemyAI->SetTarget(target);
-		}
-	});
-
-	Game::entityManager->ConstructEntity(bot);
-	ScheduleUpdate(*bot, ownerID);
+	SetUpBot(*bot, ownerID);
 
 	LOG("Spawned combat bot %llu with LOT %i for %llu", bot->GetObjectID(), lot, ownerID);
 	return bot;

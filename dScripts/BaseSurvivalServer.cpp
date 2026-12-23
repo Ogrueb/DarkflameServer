@@ -11,6 +11,7 @@
 #include "Game.h"
 #include "dConfig.h"
 #include "CombatBot.h"
+#include "PlayerBot.h"
 
 #include <algorithm>
 
@@ -330,10 +331,10 @@ void BaseSurvivalServer::SpawnBots() {
 	const auto botCount = std::min(Game::config->GetValue<uint32_t>("survival_bots"), g_maxTeamSize - playerCount);
 	if (botCount == 0) return;
 
-	std::vector<LOT> lots;
-	for (const auto& lotString : GeneralUtils::SplitString(Game::config->GetValue("survival_bot_lots"), ',')) {
-		const auto lot = GeneralUtils::TryParse<LOT>(lotString);
-		if (lot) lots.push_back(*lot);
+	// Either the name of a kit or a LOT
+	std::vector<std::string> bots;
+	for (const auto& bot : GeneralUtils::SplitString(Game::config->GetValue("survival_bot_lots"), ',')) {
+		if (PlayerBot::IsKit(bot) || GeneralUtils::TryParse<LOT>(bot)) bots.push_back(bot);
 	}
 
 	std::vector<const Entity*> owners;
@@ -342,8 +343,8 @@ void BaseSurvivalServer::SpawnBots() {
 		if (player) owners.push_back(player);
 	}
 
-	if (lots.empty() || owners.empty()) {
-		LOG("Not adding bots, there are %zu usable LOTs in survival_bot_lots and %zu players", lots.size(), owners.size());
+	if (bots.empty() || owners.empty()) {
+		LOG("Not adding bots, there are %zu usable bots in survival_bot_lots and %zu players", bots.size(), owners.size());
 		return;
 	}
 
@@ -354,7 +355,11 @@ void BaseSurvivalServer::SpawnBots() {
 		const auto spawnPoints = Game::entityManager->GetEntitiesInGroup("P" + std::to_string(playerCount + i + 1) + "_Spawn");
 		const auto position = spawnPoints.empty() ? owner.GetPosition() : spawnPoints.front()->GetPosition();
 
-		if (CombatBot::Spawn(owner, lots[i % lots.size()], position)) state.hasBots = true;
+		const auto& name = bots[i % bots.size()];
+		const auto* const bot = PlayerBot::IsKit(name)
+			? CombatBot::SpawnPlayer(owner, name, position)
+			: CombatBot::Spawn(owner, GeneralUtils::TryParse<LOT>(name).value_or(LOT_NULL), position);
+		if (bot) state.hasBots = true;
 	}
 }
 

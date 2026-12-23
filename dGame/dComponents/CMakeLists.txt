@@ -25,6 +25,7 @@ set(DGAME_DCOMPONENTS_SOURCES
 	"PetComponent.cpp"
 	"PhantomPhysicsComponent.cpp"
 	"PhysicsComponent.cpp"
+	"PlayerBotComponent.cpp"
 	"PlayerForcedMovementComponent.cpp"
 	"PossessableComponent.cpp"
 	"PossessorComponent.cpp"

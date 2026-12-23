@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 #include "dCommonVars.h"
 
@@ -24,6 +25,15 @@ namespace CombatBot {
 	 * @return the bot, or nullptr if the owner has no room for more bots or the template can't be used as a bot
 	 */
 	Entity* Spawn(const Entity& owner, const LOT lot, const NiPoint3& position);
+
+	/**
+	 * Spawns a combat bot that clients see as another player
+	 * @param owner The player the bot follows. Kills made by the bot are credited to them.
+	 * @param kitName The faction kit the bot uses, see PlayerBot::GetKitNames
+	 * @param position The position to spawn the bot at
+	 * @return the bot, or nullptr if the owner has no room for more bots or there is no such kit
+	 */
+	Entity* SpawnPlayer(const Entity& owner, const std::string_view kitName, const NiPoint3& position);
 
 	/**
 	 * Counts the living bots of an owner

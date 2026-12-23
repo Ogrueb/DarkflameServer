@@ -38,6 +38,7 @@
 #include "BouncerComponent.h"
 #include "InventoryComponent.h"
 #include "LevelProgressionComponent.h"
+#include "PlayerBotComponent.h"
 #include "PlayerForcedMovementComponent.h"
 #include "ScriptComponent.h"
 #include "SkillComponent.h"
@@ -1146,8 +1147,9 @@ void Entity::WriteComponents(RakNet::BitStream& outBitStream, eReplicaPacketType
 		petComponent->Serialize(outBitStream, bIsInitialUpdate);
 	}
 
-	CharacterComponent* characterComponent;
-	if (TryGetComponent(eReplicaComponentType::CHARACTER, characterComponent)) {
+	CharacterComponent* characterComponent{};
+	PlayerBotComponent* playerBotComponent{};
+	if (TryGetComponent(eReplicaComponentType::CHARACTER, characterComponent) || TryGetComponent(eReplicaComponentType::PLAYER_BOT, playerBotComponent)) {
 
 		PossessorComponent* possessorComponent;
 		if (TryGetComponent(eReplicaComponentType::POSSESSOR, possessorComponent)) {
@@ -1173,7 +1175,8 @@ void Entity::WriteComponents(RakNet::BitStream& outBitStream, eReplicaPacketType
 			outBitStream.Write0();
 		}
 
-		characterComponent->Serialize(outBitStream, bIsInitialUpdate);
+		if (characterComponent) characterComponent->Serialize(outBitStream, bIsInitialUpdate);
+		else playerBotComponent->Serialize(outBitStream, bIsInitialUpdate);
 	}
 
 	ItemComponent* itemComponent;
@@ -1197,7 +1200,8 @@ void Entity::WriteComponents(RakNet::BitStream& outBitStream, eReplicaPacketType
 	}
 
 	BaseCombatAIComponent* baseCombatAiComponent;
-	if (TryGetComponent(eReplicaComponentType::BASE_COMBAT_AI, baseCombatAiComponent)) {
+	// Clients don't expect a player to have combat AI
+	if (!playerBotComponent && TryGetComponent(eReplicaComponentType::BASE_COMBAT_AI, baseCombatAiComponent)) {
 		baseCombatAiComponent->Serialize(outBitStream, bIsInitialUpdate);
 	}
 

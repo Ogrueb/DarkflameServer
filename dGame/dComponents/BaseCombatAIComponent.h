@@ -42,6 +42,11 @@ struct AiSkillEntry
 	Behavior* behavior{};
 
 	int32_t combatWeight{};
+
+	// The furthest distance to use this skill from, 0 if the skill checks this itself
+	float maxRange{};
+
+	int32_t imaginationCost{};
 };
 
 /**
@@ -186,6 +191,24 @@ public:
 	void SetTetherSpeed(float value);
 
 	/**
+	 * Sets the speed at which this entity chases enemies
+	 * @param value the new pursuit speed, as a multiple of the base speed of the entity
+	 */
+	void SetPursuitSpeed(const float value) { m_PursuitSpeed = value; }
+
+	/**
+	 * Sets how close this entity gets to its target
+	 * @param value the new attack radius
+	 */
+	void SetAttackRadius(const float value) { m_AttackRadius = value; }
+
+	/**
+	 * Replaces the skills this entity attacks with
+	 * @param skills the new skills
+	 */
+	void SetSkills(std::vector<AiSkillEntry> skills) { m_SkillEntries = std::move(skills); }
+
+	/**
 	 * Stuns the entity for a certain amount of time, will not work if the entity is stun immune
 	 * @param time the time to stun the entity, if stunnable
 	 * @param force whether or not to force the stun and ignore checks
@@ -287,6 +310,11 @@ private:
 	 *
 	 */
 	void SetAiState(AiState newState);
+
+	/**
+	 * Checks if a skill has cooled down, and can reach the target and be paid for if it has limits for that
+	 */
+	bool CanCast(const AiSkillEntry& entry) const;
 
 	/**
 	 * The current state of the AI
