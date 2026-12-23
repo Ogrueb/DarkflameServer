@@ -95,7 +95,7 @@ void TacArcBehavior::Calculate(BehaviorContext* context, RakNet::BitStream& bitS
 		targets.push_back(target);
 		context->FilterTargets(targets, this->m_ignoreFactionList, this->m_includeFactionList, this->m_targetSelf, this->m_targetEnemy, this->m_targetFriend, this->m_targetTeam);
 		if (!targets.empty()) {
-			this->m_action->Handle(context, bitStream, branch);
+			this->m_action->Calculate(context, bitStream, branch);
 			return;
 		}
 	}
